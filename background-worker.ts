@@ -2952,19 +2952,22 @@ async function main() {
   const mediaPruneTimer = setInterval(pruneMedia, 6 * 60 * 60 * 1000)
   if (mediaPruneTimer.unref) mediaPruneTimer.unref()
 
-  // Só auto-conecta se já tem creds (já escaneou QR antes). Sem QR, fica dormindo sem carregar Baileys (1.7s) até o usuário clicar em Conectar
+  // Só auto-conecta se já existe sessão registrada (já escaneou QR antes).
+  // Sem sessão, fica dormindo sem carregar Baileys até o usuário pedir QR / Conectar.
   try {
     const fsSync = require('node:fs')
     const pathSync = require('node:path')
     const authDir = pathSync.join(momai.storage.storageDir, 'baileys-auth')
     const credsFile = pathSync.join(authDir, 'creds.json')
     const encCredsFile = pathSync.join(authDir, 'creds.json.enc')
-    const hasCreds = fsSync.existsSync(credsFile) || fsSync.existsSync(encCredsFile)
-    if (hasCreds) {
+    const hasPlainFile = fsSync.existsSync(credsFile)
+    const hasEncFile = fsSync.existsSync(encCredsFile)
+    const shouldAutoConnect = hasPlainFile ? _hasSavedSession() : hasEncFile
+    if (shouldAutoConnect) {
       loadBaileys()
       connect().catch((err) => momai.log(`[fix] connect async failed (não bloqueia ready): ${err.message}`))
     } else {
-      momai.log('[whatsapp] Sem creds, aguardando QR (não carrega Baileys, não segura thread)')
+      momai.log('[whatsapp] Sem sessão salva, aguardando QR (não carrega Baileys no boot)')
     }
   } catch (err: any) {
     momai.log(`[whatsapp] Erro na checagem inicial de creds: ${err.message}`)
@@ -3404,18 +3407,24 @@ async function connect() {
         for (const entry of presenceState.values()) {
           if (entry) entry.online = false
         }
-        // Move creds back to encrypted-at-rest before the next reconnect.
-        reEncryptCredsAfterBaileys(authDir).catch((err) =>
-          momai.log(`post-close re-encrypt failed: ${err.message}`)
-        )
+        const statusCode = lastDisconnect?.error?.output?.statusCode
+        const hasSavedSession = _hasSavedSession()
+        // Only persist encrypted creds backup when a paired session exists;
+        // otherwise an abandoned QR attempt would leave creds.json.enc on disk
+        // and trigger auto-connect on the next boot.
+        if (hasSavedSession) {
+          reEncryptCredsAfterBaileys(authDir).catch((err) =>
+            momai.log(`post-close re-encrypt failed: ${err.message}`)
+          )
+        }
         if (preventAutoReconnect) {
           preventAutoReconnect = false
           momai.sendEvent('authenticated', { status: 'logged_out' })
           momai.sendEvent('connection_status', { status: 'disconnected' })
           return
         }
-        const statusCode = lastDisconnect?.error?.output?.statusCode
-        const shouldReconnect = statusCode !== DisconnectReason.loggedOut
+        const isQrTimeout = statusCode === 408 && !hasSavedSession
+        const shouldReconnect = statusCode !== DisconnectReason.loggedOut && !isQrTimeout
         if (shouldReconnect) {
           momai.log(
             `[whatsapp] Connection closed (statusCode=${statusCode}, reason=${lastDisconnect?.error?.message || 'unknown'}). Reconnecting.`
@@ -3428,6 +3437,14 @@ async function connect() {
           _clearReconnectTimer()
           const delay = (statusCode === 515 || statusCode === DisconnectReason.restartRequired) ? 1000 : nextReconnectDelay()
           reconnectTimer = setTimeout(connect, delay)
+        } else if (isQrTimeout) {
+          lastQr = null
+          lastQrAt = 0
+          _resolveQrWaiters(null)
+          momai.log(
+            `[whatsapp] QR pairing timed out (statusCode=${statusCode}, no saved session). Waiting for user action.`
+          )
+          momai.sendEvent('connection_status', { status: 'disconnected' })
         } else {
           // LOGGED OUT: Baileys confirmed the stored creds are invalid.
           // Wipe the auth dir immediately and trigger a fresh connection
