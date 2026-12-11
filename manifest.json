@@ -671,11 +671,23 @@
           },
           "documents": {
             "type": "array",
-            "description": "Documentos a enviar (PDF, Word, Excel, etc.). Cada item pode ser objeto { dataUrl, fileName, mimetype } ou data URI."
+            "description": "Documentos a enviar (PDF, Word, Excel, etc.). Cada item pode ser objeto { dataUrl, fileName, mimetype } ou data URI.",
+            "items": {
+              "type": ["object", "string"],
+              "properties": {
+                "dataUrl": { "type": "string" },
+                "data": { "type": "string" },
+                "fileName": { "type": "string" },
+                "name": { "type": "string" },
+                "mimetype": { "type": "string" },
+                "type": { "type": "string" }
+              }
+            }
           },
           "images": {
             "type": "array",
-            "description": "Varias imagens a enviar (forma plural de image; cada item e data URI/base64 ou caminho de arquivo)"
+            "description": "Varias imagens a enviar (forma plural de image; cada item e data URI/base64 ou caminho de arquivo)",
+            "items": { "type": "string" }
           },
           "media": {
             "type": "string",
