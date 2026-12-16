@@ -21,22 +21,20 @@ export function MediaThumbnail({
       ? 'w-20 h-20 object-cover rounded-[11px] drop-shadow-sm select-none pointer-events-auto hover:scale-105 transition-transform cursor-pointer'
       : 'w-40 h-40 sm:w-48 sm:h-48 object-cover rounded-[13px] drop-shadow-sm select-none pointer-events-auto hover:scale-[1.02] transition-transform cursor-pointer'
   return (
-    <div className="relative shrink-0 group/thumb">
-      <img
-        src={src}
-        alt={alt}
-        className={imgClass}
-        loading="lazy"
-        onClick={onOpen}
-        onDoubleClick={onOpen}
-        title={t('panel.photo_click')}
-      />
+    <button
+      type="button"
+      onClick={onOpen}
+      title={t('panel.photo_click')}
+      aria-label={alt}
+      className="relative shrink-0 group/thumb block p-0 text-left cursor-pointer rounded-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+    >
+      <img src={src} alt={alt} className={imgClass.replace('cursor-pointer', '')} loading="lazy" />
       {timestampOverlay && (
         <div className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/50 backdrop-blur-xs text-[10px] font-normal text-white/95 flex items-center gap-1 shadow-xs pointer-events-none select-none z-10">
           {timestampOverlay}
         </div>
       )}
-    </div>
+    </button>
   )
 }
 
@@ -53,12 +51,19 @@ export function VideoThumbnail({
   onOpen: () => void
   timestampOverlay?: React.ReactNode
 }) {
+  const { t } = useI18n()
   const containerClass =
     size === 'sm'
       ? 'w-20 h-20 rounded-[11px] drop-shadow-sm select-none pointer-events-auto hover:scale-105 transition-transform cursor-pointer'
       : 'w-40 h-40 sm:w-48 sm:h-48 rounded-[13px] drop-shadow-sm select-none pointer-events-auto hover:scale-[1.02] transition-transform cursor-pointer'
   return (
-    <div className="relative shrink-0 group/thumb" onClick={onOpen} title="Clique para ampliar o vídeo">
+    <button
+      type="button"
+      onClick={onOpen}
+      title={t('panel.video_click')}
+      aria-label={alt}
+      className="relative shrink-0 group/thumb block p-0 text-left cursor-pointer rounded-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+    >
       <video
         src={src}
         preload="metadata"
@@ -76,7 +81,7 @@ export function VideoThumbnail({
           {timestampOverlay}
         </div>
       )}
-    </div>
+    </button>
   )
 }
 
@@ -103,8 +108,15 @@ export function GifThumbnail({
       ? 'w-24 h-24 sm:w-28 sm:h-28 rounded-[11px] drop-shadow-xs select-none pointer-events-auto hover:scale-105 transition-transform cursor-pointer relative overflow-hidden bg-black/10'
       : 'w-44 h-44 sm:w-52 sm:h-52 rounded-[13px] drop-shadow-xs select-none pointer-events-auto hover:scale-[1.01] transition-transform cursor-pointer relative overflow-hidden bg-black/10'
 
+  const { t } = useI18n()
   return (
-    <div className={containerClass} onClick={onOpen} title="Clique para ampliar o GIF">
+    <button
+      type="button"
+      className={`${containerClass} block p-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60`}
+      onClick={onOpen}
+      title={t('panel.gif_click')}
+      aria-label={alt}
+    >
       {isVideo ? (
         <video
           src={src}
@@ -130,7 +142,7 @@ export function GifThumbnail({
           {timestampOverlay}
         </div>
       )}
-    </div>
+    </button>
   )
 }
 
@@ -141,14 +153,16 @@ export function StickerImg({
   src: string
   onOpen: () => void
 }) {
+  const { t } = useI18n()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     setFailed(false)
   }, [src])
   if (!src || failed) {
     return (
-      <div
-        className="w-28 h-28 sm:w-36 sm:h-36 flex flex-col items-center justify-center gap-1 rounded-xl bg-input/40 border border-border/40 select-none cursor-pointer hover:scale-105 transition-transform"
+      <button
+        type="button"
+        className="w-28 h-28 sm:w-36 sm:h-36 flex flex-col items-center justify-center gap-1 rounded-xl bg-input/40 border border-border/40 select-none cursor-pointer hover:scale-105 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
         onClick={onOpen}
         title="Figurinha indisponível — clique para tentar ampliar"
       >
@@ -156,19 +170,24 @@ export function StickerImg({
           🏷️
         </span>
         <span className="text-[10px] text-text-muted font-medium">Figurinha</span>
-      </div>
+      </button>
     )
   }
   return (
-    <img
-      src={src}
-      alt="Sticker"
-      className="w-28 h-28 sm:w-36 sm:h-36 object-contain drop-shadow-sm select-none pointer-events-auto hover:scale-105 transition-transform cursor-pointer"
-      loading="lazy"
+    <button
+      type="button"
       onClick={onOpen}
-      onError={() => setFailed(true)}
-      title="Clique para ampliar o sticker"
-    />
+      title={t('panel.sticker_click')}
+      className="block p-0 cursor-pointer rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+    >
+      <img
+        src={src}
+        alt="Sticker"
+        className="w-28 h-28 sm:w-36 sm:h-36 object-contain drop-shadow-sm select-none pointer-events-auto hover:scale-105 transition-transform"
+        loading="lazy"
+        onError={() => setFailed(true)}
+      />
+    </button>
   )
 }
 
@@ -225,6 +244,19 @@ export function CustomAudioPlayer({ src }: { src: string }) {
 
   useEffect(() => {
     const audio = audioRef.current
+    // A new voice note reuses the same <audio> node: reset playback UI and
+    // element state instead of showing the previous audio's time/rate/playing.
+    setIsPlaying(false)
+    setCurrentTime(0)
+    setDuration(0)
+    setPlaybackRate(1)
+    if (audio) {
+      try {
+        audio.pause()
+        audio.currentTime = 0
+        audio.playbackRate = 1
+      } catch { }
+    }
     if (!audio) return
 
     const handleTimeUpdate = () => setCurrentTime(audio.currentTime)

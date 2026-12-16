@@ -6,7 +6,8 @@ import { API_BASE, flush, sdkMocks } from './helpers/panel'
 
 
 
-import WhatsAppNotificationCard, { type HistoryLine } from '../src/panel'
+import WhatsAppNotificationCard from '../src/panel'
+import type { HistoryLine } from '../src/types/chat'
 
 
 let container: HTMLDivElement
@@ -415,7 +416,7 @@ describe('bloco de citação no overlay (padrão WhatsApp Web)', () => {
           id: 'orig-img',
           text: '📷 Foto',
           from: 'Você',
-          image: true
+          image: true as any
         }
       }
     ])

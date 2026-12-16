@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
+// @ts-expect-error -- legacy CommonJS module uses module.exports, not ES exports
 import * as runtimeModule from '../runtime'
 import manifest from '../manifest.json'
 
@@ -51,8 +52,8 @@ describe('tool contract (item 10)', () => {
   })
 
   it('has every worker switch case declared in manifest.tools', () => {
-    const workerCases = new Set(extractWorkerToolCases(workerSource))
-    const manifestNames = new Set(manifestData.tools.map((tool: any) => tool.name))
+    const workerCases = new Set<string>(extractWorkerToolCases(workerSource))
+    const manifestNames = new Set<string>(manifestData.tools.map((tool: any) => tool.name))
 
     const missingFromManifest = [...workerCases].filter((name) => !manifestNames.has(name))
     const missingFromWorker = [...manifestNames].filter((name) => !workerCases.has(name))
@@ -62,8 +63,8 @@ describe('tool contract (item 10)', () => {
   })
 
   it('removes legacy aliases that were never part of the tool catalog', () => {
-    const workerCases = new Set(extractWorkerToolCases(workerSource))
-    const manifestNames = new Set(manifestData.tools.map((tool: any) => tool.name))
+    const workerCases = new Set<string>(extractWorkerToolCases(workerSource))
+    const manifestNames = new Set<string>(manifestData.tools.map((tool: any) => tool.name))
     for (const alias of ['react_to_message', 'logout']) {
       expect(workerCases.has(alias), alias).toBe(false)
       expect(manifestNames.has(alias), alias).toBe(false)

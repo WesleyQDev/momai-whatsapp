@@ -7,6 +7,7 @@ const postMock = vi.hoisted(() => vi.fn())
 
 vi.mock('momai:sdk', () => ({
   default: {
+    API_URL: 'http://127.0.0.1:8050',
     i18n: { getLocale: () => 'pt-BR' },
     media: { url: (extensionId: string, file: string) => `/extensions/${extensionId}/${file}` },
     api: {
@@ -43,6 +44,13 @@ beforeEach(() => {
   __resetExtensionEvents()
   resetWidgetApiCache()
   postMock.mockReset()
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: {
+      getApiBaseUrl: () => 'http://127.0.0.1:8050',
+      getSessionToken: () => 'test-session-token'
+    }
+  })
   postMock.mockImplementation(async (_path: unknown, body: any) => {
     if (body?.toolName === 'get_stats') return { data: { connected: true, totalMessages: 2 } }
     if (body?.toolName === 'get_history') {

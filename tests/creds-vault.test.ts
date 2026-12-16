@@ -2,8 +2,10 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-// @ts-expect-error -- legacy CommonJS module uses module.exports, not ES exports
-import * as migrationModule from '../baileys-cred-migration'
+import { createRequire } from 'node:module'
+
+const nodeRequire = createRequire(import.meta.url)
+const migrationModule: any = nodeRequire('../baileys-cred-migration.ts')
 
 const migration = migrationModule as any
 const createMigration = migration.createMigration || migration.default?.createMigration

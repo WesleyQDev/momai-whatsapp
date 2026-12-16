@@ -21,6 +21,11 @@ export interface ShareFile {
   mimeType?: string
 }
 
+interface ShareHistoryEntry {
+  jid?: string
+  replyJid?: string
+}
+
 interface ShareProps {
   payload: {
     title?: string

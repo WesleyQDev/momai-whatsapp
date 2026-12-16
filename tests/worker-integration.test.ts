@@ -62,6 +62,17 @@ const baileysMock = vi.hoisted(() => ({
 
 const fakeBaileys = {
   makeWASocket: (options: any) => baileysMock.createSocket(options),
+  BufferJSON: {
+    replacer: (_key: string, value: unknown) => value,
+    reviver: (_key: string, value: unknown) => value
+  },
+  initAuthCreds: () => ({
+    registrationId: 123,
+    registered: true,
+    me: { id: '5541888888888:1@s.whatsapp.net' },
+    accountSettings: { unarchiveChats: false }
+  }),
+  proto: { Message: { AppStateSyncKeyData: { fromObject: (value: unknown) => value } } },
   useMultiFileAuthState: async () => ({
     state: {
       creds: {
@@ -84,6 +95,7 @@ type WorkerMessage = {
 }
 
 const storage = new Map<string, unknown>()
+const sessionFilesStore = new Map<string, string>()
 const messages: WorkerMessage[] = []
 const pendingResponses = new Map<string, (result: any) => void>()
 let requestSeq = 0
@@ -137,11 +149,21 @@ function storageRequest(msg: WorkerMessage): unknown {
   if (area === 'sessionFiles') {
     switch (method) {
       case 'list':
-        return []
-      case 'read':
-        return null
+        return [...sessionFilesStore.keys()]
+          .filter((key) => key.startsWith(String(args[0] || '')))
+          .sort()
+      case 'read': {
+        const file = String(args[0] || '')
+        if (!sessionFilesStore.has(file)) {
+          throw Object.assign(new Error('not found'), { code: 'not_found' })
+        }
+        return { text: sessionFilesStore.get(file) }
+      }
       case 'write':
+        sessionFilesStore.set(String(args[0]), String(args[1]))
+        return true
       case 'remove':
+        sessionFilesStore.delete(String(args[0]))
         return true
     }
   }
@@ -184,12 +206,17 @@ beforeAll(async () => {
   process.send = ((msg: WorkerMessage) => {
     messages.push(msg)
     if (msg.type === 'storage-request') {
-      const result = storageRequest(msg)
+      let result: any
+      try {
+        result = { ok: true, value: storageRequest(msg) }
+      } catch (err: any) {
+        result = { ok: false, error: err?.message || String(err), errorCode: err?.code }
+      }
       queueMicrotask(() => {
         emitIpc({
           type: 'storage-response',
           requestId: msg.requestId,
-          result: { ok: true, value: result }
+          result
         })
       })
     } else if (msg.type === 'secure-storage:encrypt') {
@@ -307,17 +334,23 @@ describe('worker integration (mocked Baileys + IPC storage)', () => {
     const result = await pending
     expect(result).toMatchObject({
       ok: true,
+      pending: true,
       structuredResponse: {
         type: 'whatsapp-connection-qr',
         data: {
-          state: 'ready',
-          qr: 'login-qr-data',
-          expiresIn: expect.any(Number),
+          state: 'pending',
           generatedAt: expect.any(Number)
         }
       }
     })
-    expect(messages.some((msg) => msg.type === 'event' && msg.eventType === 'qr_code')).toBe(true)
+    // SEC-09: the bearer QR is never returned to the tool transcript; it is
+    // delivered only through the authenticated qr_code event.
+    expect(JSON.stringify(result)).not.toContain('login-qr-data')
+    await waitFor(() =>
+      messages.find(
+        (msg) => msg.type === 'event' && msg.eventType === 'qr_code' && msg.data?.qr === 'login-qr-data'
+      )
+    )
   })
 
   it('tracks an incoming Baileys message and emits the whatsapp_message automation event', async () => {

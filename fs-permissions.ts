@@ -5,7 +5,7 @@
 
 const fs = require('fs')
 
-function secureWriteFileSync(path, data) {
+function secureWriteFileSync(path: any, data: any) {
   // Create/open with 0600 from the start so the file is never world-readable
   // before chmod runs. Existing files still need chmod to tighten their mode.
   const fd = fs.openSync(path, 'w', 0o600)
@@ -23,7 +23,7 @@ function secureWriteFileSync(path, data) {
   }
 }
 
-async function secureWriteFile(path, data) {
+async function secureWriteFile(path: any, data: any) {
   const handle = await fs.promises.open(path, 'w', 0o600)
   try {
     await handle.writeFile(data)

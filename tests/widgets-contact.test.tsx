@@ -16,7 +16,6 @@ import {
 } from '../src/utils/recentConversations'
 import { __emitExtensionEvent, __resetExtensionEvents } from './stubs/momai-events'
 
-const API_BASE = 'http://127.0.0.1:8050'
 const ALLOWED_AVATAR = 'https://pps.whatsapp.net/mae.jpg'
 const NOW = 1758036670
 

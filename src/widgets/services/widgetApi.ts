@@ -1,5 +1,6 @@
 import { api, COMMAND_PATH } from '../../services/api'
 import { isSafeAvatarUrl } from '../../utils/mediaUrl'
+import type { ExtensionEventData } from '../../hooks/useExtensionEvents'
 import { resolveUnreadJid } from '../../utils/chatJid'
 import { mergeHistoryWithServer, toUnixSeconds, getDeletedNamesMap, isDeletedByName } from '../../utils/historySync'
 import { isMessageHiddenByLedger, loadRecentConversations } from '../../utils/recentConversations'

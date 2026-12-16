@@ -1,4 +1,4 @@
-import { act } from 'react'
+import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { vi } from 'vitest'
 
@@ -10,7 +10,47 @@ export const sdkMocks = {
   llmComplete: vi.fn()
 }
 
+function PanelContextMenu(props: {
+  items?: Array<{
+    id?: string
+    label?: string
+    icon?: React.ReactNode
+    onClick?: () => void
+    disabled?: boolean
+    divider?: boolean
+  }>
+  onClose?: () => void
+}): React.ReactElement {
+  const items = Array.isArray(props.items) ? props.items : []
+  return React.createElement(
+    'div',
+    { role: 'menu' },
+    items.map((item, index) => {
+      if (item.divider) {
+        return React.createElement('div', { key: `divider-${index}`, role: 'separator' })
+      }
+      return React.createElement(
+        'button',
+        {
+          key: item.id || index,
+          type: 'button',
+          role: 'menuitem',
+          disabled: item.disabled,
+          onClick: () => {
+            item.onClick?.()
+            props.onClose?.()
+          }
+        },
+        item.icon ?? null,
+        React.createElement('span', null, item.label || '')
+      )
+    })
+  )
+}
+
 export const panelSdkMock = {
+  API_URL: API_BASE,
+  ContextMenu: PanelContextMenu,
   api: {
     post: (...args: unknown[]) => sdkMocks.apiPost(...args),
     get: (...args: unknown[]) => sdkMocks.apiGet(...args),

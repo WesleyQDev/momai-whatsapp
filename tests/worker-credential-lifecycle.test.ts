@@ -58,7 +58,7 @@ describe('worker auth lifecycle serialization (RT-14)', () => {
     const forceBlock = worker.slice(forceStart, worker.indexOf('} else {', forceStart))
     const closeIdx = forceBlock.indexOf('await _closeSocketAndWait(sock)')
     const inFlightIdx = forceBlock.indexOf('await inFlight')
-    const wipeIdx = forceBlock.indexOf('fsSync.rmSync(authDir')
+    const wipeIdx = forceBlock.indexOf('await _clearAuthStorage(authDir)')
     const connectIdx = forceBlock.indexOf('connect().catch')
     expect(closeIdx).toBeGreaterThan(-1)
     expect(inFlightIdx).toBeGreaterThan(-1)

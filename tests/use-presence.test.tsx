@@ -8,6 +8,8 @@ const apiMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../src/services/api', () => ({
+  COMMAND_PATH: '/extensions/momai-whatsapp/command',
+  EXTENSION_ID: 'momai-whatsapp',
   api: {
     post: (...args: unknown[]) => apiMocks.post(...args)
   }

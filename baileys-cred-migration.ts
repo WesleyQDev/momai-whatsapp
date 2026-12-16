@@ -44,7 +44,7 @@ function _vaultPath(baseAuth: string) {
  * `creds.json.enc` backup, the vault itself, path separators, drive/ADS colons
  * and `..` traversal are rejected.
  */
-function _isVaultableName(name) {
+function _isVaultableName(name: any) {
   if (typeof name !== 'string' || !name) return false
   if (name === AUTH_VAULT_FILE || name === 'creds.json.enc') return false
   if (name.includes('..') || name.includes('/') || name.includes('\\') || name.includes(':')) {
@@ -53,7 +53,7 @@ function _isVaultableName(name) {
   return SAFE_VAULT_NAME_RE.test(name)
 }
 
-function _isValidBase64(value) {
+function _isValidBase64(value: any) {
   if (typeof value !== 'string') return false
   if (value.length === 0 || value.length % 4 !== 0) return false
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(value)) return false
@@ -61,12 +61,12 @@ function _isValidBase64(value) {
   return decoded.length > 0 && decoded.toString('base64') === value
 }
 
-function _decodeStrictBase64(value) {
+function _decodeStrictBase64(value: any) {
   if (!_isValidBase64(value)) return null
   return Buffer.from(value, 'base64')
 }
 
-function _checksumFiles(files) {
+function _checksumFiles(files: any) {
   const hash = crypto.createHash('sha256')
   const names = Object.keys(files).sort()
   for (const name of names) {
@@ -82,7 +82,7 @@ function _checksumFiles(files) {
  * Validates a decrypted vault payload and returns the files map (base64
  * strings) or null when the payload is corrupt/unsupported/oversized.
  */
-function _parseVaultPayload(raw) {
+function _parseVaultPayload(raw: any) {
   if (typeof raw !== 'string' || !raw) return null
   if (Buffer.byteLength(raw, 'utf8') > MAX_VAULT_PAYLOAD_BYTES) return null
   let payload
@@ -99,7 +99,7 @@ function _parseVaultPayload(raw) {
   }
   const entries = Object.entries(payload.files)
   if (entries.length > MAX_VAULT_FILES) return null
-  const files = {}
+  const files: Record<string, string> = {}
   let totalBytes = 0
   for (const [name, b64] of entries) {
     if (!_isVaultableName(name)) return null
@@ -120,7 +120,7 @@ function _parseVaultPayload(raw) {
   return files
 }
 
-function _credsIdentity(creds) {
+function _credsIdentity(creds: any) {
   if (!creds || typeof creds !== 'object') return null
   const meId = typeof creds.me?.id === 'string' ? creds.me.id.trim() : ''
   const meLid = typeof creds.me?.lid === 'string' ? creds.me.lid.trim() : ''
@@ -128,7 +128,7 @@ function _credsIdentity(creds) {
   return { meId, meLid }
 }
 
-function _sameCredsIdentity(a, b) {
+function _sameCredsIdentity(a: any, b: any) {
   const idA = _credsIdentity(a)
   const idB = _credsIdentity(b)
   if (!idA || !idB) return false
@@ -137,7 +137,7 @@ function _sameCredsIdentity(a, b) {
   return false
 }
 
-function _readJsonFile(filePath) {
+function _readJsonFile(filePath: any) {
   try {
     return JSON.parse(fs.readFileSync(filePath, 'utf-8'))
   } catch {
@@ -150,8 +150,8 @@ function _readJsonFile(filePath) {
  * Tests inject a mock bridge; production code uses the default export
  * (which is pre-bound to the real bridge).
  */
-function createMigration(bridge) {
-  async function vaultAuthDirDetailed(baseAuth, { deletePlain = false } = {}) {
+function createMigration(bridge: any) {
+  async function vaultAuthDirDetailed(baseAuth: any, { deletePlain = false } = {}) {
     if (typeof baseAuth !== 'string' || !baseAuth || !fs.existsSync(baseAuth)) {
       return { status: 'noop' }
     }
@@ -159,7 +159,7 @@ function createMigration(bridge) {
     let names = []
     try {
       names = fs.readdirSync(baseAuth)
-    } catch (err) {
+    } catch (err: any) {
       return { status: 'failed', error: err?.message || String(err) }
     }
     const files: Record<string, string> = {}
@@ -182,7 +182,7 @@ function createMigration(bridge) {
         const raw = fs.readFileSync(filePath)
         totalBytes += raw.length
         files[name] = raw.toString('base64')
-      } catch (err) {
+      } catch (err: any) {
         return { status: 'failed', error: err?.message || String(err) }
       }
     }
@@ -220,7 +220,7 @@ function createMigration(bridge) {
         }
       }
       verified = verifiedFiles
-    } catch (err) {
+    } catch (err: any) {
       return { status: 'failed', error: err?.message || String(err) }
     }
     if (!verified) return { status: 'failed', error: 'vault verification failed' }
@@ -234,7 +234,7 @@ function createMigration(bridge) {
       // Rename over the destination (atomic replace on supported filesystems),
       // never unlink the previous vault before the new one is in place.
       fs.renameSync(tmpPath, encPath)
-    } catch (err) {
+    } catch (err: any) {
       try {
         fs.unlinkSync(tmpPath)
       } catch {}
@@ -258,7 +258,7 @@ function createMigration(bridge) {
           }
           fs.unlinkSync(filePath)
           deleted += 1
-        } catch (err) {
+        } catch (err: any) {
           return {
             status: 'failed',
             vaultWritten: true,
@@ -314,7 +314,7 @@ function createMigration(bridge) {
         secureWriteFileSync(encCreds, Buffer.from(encrypted, 'base64'))
         console.log('[whatsapp] (re-)encrypted creds.json → creds.json.enc (backup kept)')
         return { status: 'ok' }
-      } catch (err) {
+      } catch (err: any) {
         return { status: 'failed', error: err?.message || String(err) }
       }
     },
@@ -350,7 +350,7 @@ function createMigration(bridge) {
             'Keeping the encrypted session; Baileys will request a new QR if it cannot use it.'
         )
         return { status: 'failed', error: 'safeStorage unavailable or ciphertext invalid' }
-      } catch (err) {
+      } catch (err: any) {
         return { status: 'failed', error: err?.message || String(err) }
       }
     },
@@ -377,7 +377,7 @@ function createMigration(bridge) {
         }
         console.log('[whatsapp] re-encryption skipped: safeStorage unavailable')
         return { status: 'failed', error: 'safeStorage unavailable' }
-      } catch (err) {
+      } catch (err: any) {
         return { status: 'failed', error: err?.message || String(err) }
       }
     },
@@ -392,7 +392,7 @@ function createMigration(bridge) {
      * usable WhatsApp session at rest (item 1). A crash simply leaves the plain
      * files as before — no regression.
      */
-    async vaultAuthDir(baseAuth, opts = {}) {
+    async vaultAuthDir(baseAuth: any, opts = {}) {
       const result = await vaultAuthDirDetailed(baseAuth, opts)
       return result.status === 'ok'
     },
@@ -476,7 +476,7 @@ function createMigration(bridge) {
         }
         console.log(`[whatsapp] restored ${restored} auth file(s) from encrypted vault`)
         return { restored, encryptedPresent: true, failed: false, status: 'ok' }
-      } catch (err) {
+      } catch (err: any) {
         console.warn(
           '[whatsapp] failed to restore auth vault:',
           err && err.message ? err.message : err

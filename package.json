@@ -15,7 +15,7 @@
     "watch": "node build.mjs --watch",
     "package": "node scripts/package-extension.mjs",
     "validate-package": "node scripts/package-extension.mjs --validate-only",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.runtime.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.runtime.json && tsc --noEmit -p tsconfig.tests.json",
     "test": "vitest run"
   },
   "dependencies": {

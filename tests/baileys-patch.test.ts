@@ -21,7 +21,6 @@ describe('baileys patched behavior (item 22)', () => {
     // overrides/patchedDependencies live in pnpm-workspace.yaml.
     expect(pkg.pnpm).toBeUndefined()
     expect(pkg.packageManager).toBe('pnpm@12.29.0')
-    const workspace = fs.readFileSync(path.join(root, 'pnpm-workspace.yaml'), 'utf8')
     expect(workspace).toContain(
       "'@whiskeysockets/baileys': patches/@whiskeysockets__baileys.patch"
     )
@@ -77,6 +76,23 @@ describe('baileys patched behavior (item 22)', () => {
       ): ExtractedDeviceJid[]
     }
 
+    const extracted = signal.extractDeviceJids(
+      [
+        {
+          id: '999@s.whatsapp.net',
+          devices: { deviceList: [{ id: 0 }, { id: 1, keyIndex: 1 }, { id: 2, keyIndex: 2 }] }
+        }
+      ],
+      '999:1@s.whatsapp.net',
+      false
+    )
+
+    expect(extracted).toEqual([
+      { user: '999', device: 0, server: 's.whatsapp.net' },
+      { user: '999', device: 2, server: 's.whatsapp.net' }
+    ])
+  })
+
   it('uses bounded parallel batches instead of sequential per-JID encryption', () => {
     const patch = fs.readFileSync(
       path.join(root, 'patches/@whiskeysockets__baileys.patch'),
@@ -96,17 +112,5 @@ describe('baileys patched behavior (item 22)', () => {
     expect(patch).toContain('no participant device could be encrypted')
     expect(patch).toContain('no reachable participant sessions')
     expect(patch).toContain('partial group sender-key distribution')
-  })
-
-  it('keeps LID device servers in the direct-send path', () => {
-    const patch = fs.readFileSync(
-      path.join(root, 'patches/@whiskeysockets__baileys.patch'),
-      'utf8'
-    )
-
-    expect(extracted).toEqual([
-      { user: '999', device: 0, server: 's.whatsapp.net' },
-      { user: '999', device: 2, server: 's.whatsapp.net' }
-    ])
   })
 })

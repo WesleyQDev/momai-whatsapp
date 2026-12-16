@@ -142,7 +142,7 @@ function friendlySendError(message: any, contact: any) {
  * Permanent 4xx/validation errors are also not retried. Only failures that
  * happen before transmission (missing/pre-key sessions) are safe to retry.
  */
-function classifySendError(err) {
+function classifySendError(err: any) {
   const message = String(err?.message || err || '')
   const status = Number(
     err?.data?.statusCode ?? err?.output?.statusCode ?? err?.statusCode ?? NaN
@@ -164,7 +164,7 @@ function classifySendError(err) {
   return { retryable: false, uncertain: true, permanent: false, reason: 'unknown-uncertain' }
 }
 
-function isSafeRetrySendError(err) {
+function isSafeRetrySendError(err: any) {
   return classifySendError(err).retryable
 }
 
@@ -230,11 +230,11 @@ function _decodeB64(b64: any, label: any, maxBytes: any = MAX_IMAGE_BYTES) {
   return Buffer.from(b64, 'base64')
 }
 
-function _parseIpv6Groups(hostname) {
+function _parseIpv6Groups(hostname: any) {
   let host = String(hostname || '').trim().toLowerCase()
   if (!host.includes(':')) return null
   if (host.includes('%')) return null
-  let tailGroups = []
+  let tailGroups: number[] = []
   const embeddedV4 = host.match(/(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
   if (embeddedV4) {
     const parts = embeddedV4.slice(1).map((part) => Number(part))
@@ -244,18 +244,18 @@ function _parseIpv6Groups(hostname) {
   }
   const sides = host.split('::')
   if (sides.length > 2) return null
-  const parseGroups = (side) =>
+  const parseGroups = (side: any) =>
     side
-      ? side.split(':').map((part) => (/^[0-9a-f]{1,4}$/i.test(part) ? parseInt(part, 16) : NaN))
+      ? side.split(':').map((part: any) => (/^[0-9a-f]{1,4}$/i.test(part) ? parseInt(part, 16) : NaN))
       : []
   const left = parseGroups(sides[0])
-  if (left.some((n) => Number.isNaN(n))) return null
+  if (left.some((n: any) => Number.isNaN(n))) return null
   if (sides.length === 1) {
     const groups = [...left, ...tailGroups]
     return groups.length === 8 ? groups : null
   }
   const right = parseGroups(sides[1])
-  if (right.some((n) => Number.isNaN(n))) return null
+  if (right.some((n: any) => Number.isNaN(n))) return null
   const explicit = left.length + right.length + tailGroups.length
   if (explicit > 7) return null // "::" must compress at least one group
   const groups = [
@@ -267,11 +267,11 @@ function _parseIpv6Groups(hostname) {
   return groups.length === 8 ? groups : null
 }
 
-function _ipv4FromGroups(high, low) {
+function _ipv4FromGroups(high: any, low: any) {
   return `${(high >> 8) & 255}.${high & 255}.${(low >> 8) & 255}.${low & 255}`
 }
 
-function _isPrivateIpv6(host) {
+function _isPrivateIpv6(host: any): boolean {
   const groups = _parseIpv6Groups(host)
   if (!groups) {
     // Malformed IPv6 literal: fail closed instead of letting it through.
@@ -300,7 +300,7 @@ function _isPrivateIpv6(host) {
  * literal IPv4/IPv6 (including mapped/hex forms) and hostnames; DNS resolved
  * addresses are validated separately before downloads.
  */
-function isPrivateNetworkHost(hostname: any) {
+function isPrivateNetworkHost(hostname: any): boolean {
   const host = String(hostname || '')
     .trim()
     .toLowerCase()
@@ -347,7 +347,7 @@ function sanitizeRemoteMediaUrl(raw: any) {
   return parsed.toString()
 }
 
-function isLoopbackHost(hostname) {
+function isLoopbackHost(hostname: any) {
   const host = String(hostname || '')
     .trim()
     .toLowerCase()
@@ -372,7 +372,7 @@ function isLoopbackHost(hostname) {
  * HTTPS anywhere, or plain HTTP only on loopback. Credentials in the URL are
  * rejected. Returns the normalized base URL without a trailing slash, or null.
  */
-function normalizeAllowedApiBaseUrl(raw) {
+function normalizeAllowedApiBaseUrl(raw: any) {
   if (typeof raw !== 'string' || !raw.trim()) return null
   let parsed
   try {
@@ -396,7 +396,7 @@ function normalizeAllowedApiBaseUrl(raw) {
  * When a `consume` callback is provided, the timer stays armed until the body
  * has been consumed/parsed too.
  */
-async function fetchWithTimeout(fetchImpl, url, init: any = {}, timeoutMs = 15000, consume?) {
+async function fetchWithTimeout(fetchImpl: any, url: any, init: any = {}, timeoutMs = 15000, consume: any = null) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
@@ -413,7 +413,7 @@ async function fetchWithTimeout(fetchImpl, url, init: any = {}, timeoutMs = 1500
  * Works with fetch Response streams and with lightweight test doubles
  * exposing arrayBuffer()/text().
  */
-async function readResponseBufferWithLimit(response, maxBytes, label = 'resposta') {
+async function readResponseBufferWithLimit(response: any, maxBytes: any, label = 'resposta') {
   const limit = Number(maxBytes) || 0
   const declared = Number(response?.headers?.get?.('content-length'))
   if (limit > 0 && Number.isFinite(declared) && declared > limit) {
@@ -460,12 +460,12 @@ async function readResponseBufferWithLimit(response, maxBytes, label = 'resposta
   return buffer
 }
 
-async function readResponseJsonWithLimit(response, maxBytes, label = 'resposta') {
+async function readResponseJsonWithLimit(response: any, maxBytes: any, label = 'resposta') {
   const buffer = await readResponseBufferWithLimit(response, maxBytes, label)
   return JSON.parse(buffer.toString('utf8'))
 }
 
-async function resolvePublicMediaHost(hostname, lookupImpl) {
+async function resolvePublicMediaHost(hostname: any, lookupImpl: any) {
   const host = String(hostname || '').replace(/^\[|\]$/g, '')
   if (isPrivateNetworkHost(host)) {
     throw new Error('mídia remota: host aponta para a rede local')
@@ -497,7 +497,7 @@ async function resolvePublicMediaHost(hostname, lookupImpl) {
  * port allowlist (already enforced by sanitizeRemoteMediaUrl) and a hard byte
  * ceiling enforced while streaming. Returns a Buffer capped at `maxBytes`.
  */
-async function downloadRemoteMediaBuffer(rawUrl, maxBytes, opts: any = {}) {
+async function downloadRemoteMediaBuffer(rawUrl: any, maxBytes: any, opts: any = {}) {
   const sanitize = opts.sanitizeUrl || sanitizeRemoteMediaUrl
   const fetchImpl = opts.fetchImpl || globalThis.fetch
   if (typeof fetchImpl !== 'function') throw new Error('mídia remota: fetch indisponível')
@@ -563,7 +563,7 @@ function isPathInside(filePath: any, baseDir: any) {
  * inside one of the host-approved folders. Approval is per call, never derived
  * from the conversation/thread context.
  */
-function isPathApproved(filePath, approvedPaths) {
+function isPathApproved(filePath: any, approvedPaths: any) {
   if (typeof filePath !== 'string' || !filePath.trim()) return false
   if (!Array.isArray(approvedPaths) || approvedPaths.length === 0) return false
   const path = require('path')
@@ -1016,7 +1016,7 @@ function sanitizeMediaFilename(input: any, fallback: any = 'media') {
  * reuse the same message id and between documents with common names (the
  * sender's filename is displayName only).
  */
-function mediaDedupeBaseName(msg) {
+function mediaDedupeBaseName(msg: any) {
   const key = msg?.key || {}
   const id = String(key.id || '').trim()
   if (!id) return ''
@@ -1031,7 +1031,7 @@ function mediaDedupeBaseName(msg) {
   return `${safeId}-${digest}`
 }
 
-function _bufferStartsWith(buffer, bytes, offset = 0) {
+function _bufferStartsWith(buffer: any, bytes: any, offset = 0) {
   if (!Buffer.isBuffer(buffer) || buffer.length < offset + bytes.length) return false
   for (let i = 0; i < bytes.length; i++) {
     if (buffer[offset + i] !== bytes[i]) return false
@@ -1039,7 +1039,7 @@ function _bufferStartsWith(buffer, bytes, offset = 0) {
   return true
 }
 
-function _bufferAscii(buffer, offset, length) {
+function _bufferAscii(buffer: any, offset: any, length: any) {
   if (!Buffer.isBuffer(buffer) || buffer.length < offset + length) return ''
   return buffer.slice(offset, offset + length).toString('ascii')
 }
@@ -1049,7 +1049,7 @@ function _bufferAscii(buffer, offset, length) {
  * Dangerous executable/script/link signatures are reported as kind
  * 'dangerous' and must never be opened or kept with an executable extension.
  */
-function detectFileSignature(buffer) {
+function detectFileSignature(buffer: any) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 4) return null
   if (_bufferStartsWith(buffer, [0x4d, 0x5a])) return { kind: 'dangerous', ext: '.exe' } // MZ
   if (_bufferStartsWith(buffer, [0x7f, 0x45, 0x4c, 0x46])) {
@@ -1110,7 +1110,7 @@ function detectFileSignature(buffer) {
   return null
 }
 
-function detectImageExtension(buffer, mimetype = '') {
+function detectImageExtension(buffer: any, mimetype = '') {
   const sig = detectFileSignature(buffer)
   if (sig && ['image'].includes(sig.kind) && sig.ext !== '.gif') return sig.ext
   if (sig && sig.ext === '.gif') return '.gif'
@@ -1121,7 +1121,7 @@ function detectImageExtension(buffer, mimetype = '') {
   return '.jpg'
 }
 
-function detectVideoExtension(buffer, mimetype = '') {
+function detectVideoExtension(buffer: any, mimetype = '') {
   const sig = detectFileSignature(buffer)
   if (sig && sig.kind === 'video') return sig.ext
   const mime = String(mimetype || '').toLowerCase()
@@ -1131,7 +1131,7 @@ function detectVideoExtension(buffer, mimetype = '') {
   return '.mp4'
 }
 
-function detectAudioExtension(buffer, mimetype = '') {
+function detectAudioExtension(buffer: any, mimetype = '') {
   const sig = detectFileSignature(buffer)
   if (sig && sig.kind === 'audio') return sig.ext
   const mime = String(mimetype || '').toLowerCase()
@@ -1142,21 +1142,21 @@ function detectAudioExtension(buffer, mimetype = '') {
   return '.ogg'
 }
 
-function isSafeDocumentExtension(ext) {
+function isSafeDocumentExtension(ext: any) {
   const normalized = String(ext || '').trim().toLowerCase()
   if (!normalized.startsWith('.')) return false
   if (DANGEROUS_DOCUMENT_EXTENSIONS.has(normalized)) return false
   return SAFE_DOCUMENT_EXTENSIONS.has(normalized)
 }
 
-function hasDangerousFileSignature(buffer) {
+function hasDangerousFileSignature(buffer: any) {
   const sig = detectFileSignature(buffer)
   return Boolean(sig && sig.kind === 'dangerous')
 }
 
-function _mimeToDocumentExt(mimetype) {
+function _mimeToDocumentExt(mimetype: any) {
   const mime = String(mimetype || '').split(';')[0].trim().toLowerCase()
-  return DOCUMENT_EXT_BY_MIME[mime] || ''
+  return (DOCUMENT_EXT_BY_MIME as Record<string, string>)[mime] || ''
 }
 
 /**
@@ -1191,7 +1191,7 @@ function resolveSafeDocumentExtension({ fileName = '', mimetype = '', buffer = n
   return '.bin'
 }
 
-function _toSafeLengthNumber(value) {
+function _toSafeLengthNumber(value: any) {
   if (value == null) return 0
   if (typeof value === 'number') {
     return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0
@@ -1219,12 +1219,12 @@ function _toSafeLengthNumber(value) {
 }
 
 /** Reads the declared media size (fileLength) from the message proto. */
-function getDeclaredMediaLength(mediaMessage) {
+function getDeclaredMediaLength(mediaMessage: any) {
   if (!mediaMessage || typeof mediaMessage !== 'object') return 0
   return _toSafeLengthNumber(mediaMessage.fileLength)
 }
 
-function _mediaTooLargeError(label, maxBytes) {
+function _mediaTooLargeError(label: any, maxBytes: any) {
   const err: any = new Error(
     `${label} muito grande: ${Math.round(maxBytes / 1024 / 1024)}MB (máx. ${Math.round(maxBytes / 1024 / 1024)}MB).`
   )
@@ -1237,7 +1237,7 @@ function _mediaTooLargeError(label, maxBytes) {
  * checking `buffer.length` afterwards, this stops the download immediately and
  * destroys the underlying stream when the cap is exceeded.
  */
-async function collectStreamWithLimit(stream, maxBytes, label = 'mídia') {
+async function collectStreamWithLimit(stream: any, maxBytes: any, label = 'mídia') {
   if (!stream) return null
   const limit = Number(maxBytes) || 0
   const chunks = []
@@ -1488,7 +1488,7 @@ function resolveJidForSending(contact: any, ctx: any = {}) {
 }
 
 /** Accent/case/whitespace-insensitive key for exact recipient matching. */
-function normalizeRecipientName(value) {
+function normalizeRecipientName(value: any) {
   return String(value == null ? '' : value)
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -1498,7 +1498,7 @@ function normalizeRecipientName(value) {
 }
 
 /** Canonical per-JID key for rate limiting (strips device suffix, lowercases). */
-function normalizeRateLimitKey(target) {
+function normalizeRateLimitKey(target: any) {
   const raw = String(target || '').trim().toLowerCase()
   if (!raw) return ''
   if (raw.includes('@')) {
@@ -1509,7 +1509,7 @@ function normalizeRateLimitKey(target) {
 }
 
 /** Only real WhatsApp chat destinations may receive outbound messages. */
-function isAllowedSendJid(jid) {
+function isAllowedSendJid(jid: any) {
   if (typeof jid !== 'string') return false
   const trimmed = jid.trim()
   if (!trimmed || /\s/.test(trimmed)) return false
@@ -1521,7 +1521,7 @@ function isAllowedSendJid(jid) {
   return /^[A-Za-z0-9._:-]+$/.test(user)
 }
 
-function _contactTargetJid(c) {
+function _contactTargetJid(c: any) {
   if (!c) return null
   if (c.id && c.id.endsWith('@g.us')) return c.id
   if (c.id && c.id.endsWith('@lid')) return c.lid || c.id
@@ -1533,7 +1533,7 @@ function _contactTargetJid(c) {
   return null
 }
 
-function _findWaContactByKeyOrDigits(waContacts, keyStr) {
+function _findWaContactByKeyOrDigits(waContacts: any, keyStr: any) {
   if (!keyStr) return null
   const cleanKey = String(keyStr).trim()
   const rawDigits = cleanKey.replace(/\D/g, '')
@@ -1555,14 +1555,14 @@ function _findWaContactByKeyOrDigits(waContacts, keyStr) {
  * falls back to substring matches: ambiguity is returned as a candidate list
  * so the send path can fail instead of messaging the wrong person.
  */
-function collectExactContactCandidates(contact, ctx: any = {}) {
+function collectExactContactCandidates(contact: any, ctx: any = {}) {
   const waContacts: any = ctx.waContacts || {}
   const contactNames: any = ctx.contactNames || {}
   const resolveDisplayName: any = ctx.resolveDisplayName || ((_c: any, jid: any) => jid)
   const target = normalizeRecipientName(contact)
   if (!target) return []
   const found = new Map()
-  const add = (jid, label) => {
+  const add = (jid: any, label: any) => {
     if (!jid || !isAllowedSendJid(jid) || found.has(jid)) return
     found.set(jid, String(label || '').trim() || jid)
   }
@@ -1627,7 +1627,7 @@ function collectExactContactCandidates(contact, ctx: any = {}) {
   return [...found.entries()].map(([jid, label]) => ({ jid, label }))
 }
 
-function findExactGroupCandidates(waContacts, name) {
+function findExactGroupCandidates(waContacts: any, name: any) {
   const target = normalizeRecipientName(name)
   if (!target) return []
   const found = new Map()
@@ -1647,14 +1647,14 @@ function findExactGroupCandidates(waContacts, name) {
   return [...found.entries()].map(([jid, label]) => ({ jid, label }))
 }
 
-function _ambiguousRecipientResult(contact, candidates) {
+function _ambiguousRecipientResult(contact: any, candidates: any) {
   const listed = candidates
-    .map((candidate) => `${candidate.label} (${candidate.jid})`)
+    .map((candidate: any) => `${candidate.label} (${candidate.jid})`)
     .join(', ')
   return {
     ok: false,
     ambiguous: true,
-    candidates: candidates.map((candidate) => candidate.jid),
+    candidates: candidates.map((candidate: any) => candidate.jid),
     error: `Destinatário ambíguo "${contact}": ${listed}. Use um nome mais específico ou o número/JID exato.`
   }
 }
@@ -1665,7 +1665,7 @@ function _ambiguousRecipientResult(contact, candidates) {
  * Unresolved names are returned without '@' so the caller can retry or try
  * exact group-name resolution.
  */
-function resolveRecipientForSending(contact, ctx: any = {}) {
+function resolveRecipientForSending(contact: any, ctx: any = {}) {
   const waContacts: any = ctx.waContacts || {}
   if (!contact || typeof contact !== 'string' || contact.trim() === '') {
     return { ok: false, error: 'Destinatário não informado.' }
@@ -1969,13 +1969,13 @@ function logHistory(momai: any, message: any) {
 }
 
 /** One row per message; never rewrites history. Fire-and-forget safe. */
-async function trackHistoryMessage(momai, entry, phone) {
+async function trackHistoryMessage(momai: any, entry: any, phone: any) {
   // Fail closed: an unscoped row would be readable by a different account.
   if (!phone) return
   if (!hasCollections(momai)) return
   try {
     await momai.collections.insert(MESSAGES_COLLECTION, { ...entry, _phone: phone })
-  } catch (e) {
+  } catch (e: any) {
     logHistory(momai, `trackHistoryMessage: ${formatStorageError(e)}`)
   }
 }
@@ -1999,10 +1999,10 @@ function isNotFoundError(error: any): boolean {
  * Reads every page of a collection query. The host clamps `list` to 500 rows,
  * so callers that migrate/diff whole tables must page explicitly.
  */
-async function listAllCollection(momai, name, opts: Record<string, any> = {}, pageSize = COLLECTION_PAGE_LIMIT) {
+async function listAllCollection(momai: any, name: any, opts: Record<string, any> = {}, pageSize = COLLECTION_PAGE_LIMIT) {
   if (!hasCollections(momai)) return []
   const size = Math.max(1, Math.min(Number(pageSize) || COLLECTION_PAGE_LIMIT, COLLECTION_PAGE_LIMIT))
-  const all = []
+  const all: any[] = []
   for (let page = 0; page < COLLECTION_MAX_PAGES; page += 1) {
     const offset = all.length
     const rows = await momai.collections.list(name, { ...opts, limit: size, offset })
@@ -2033,7 +2033,7 @@ async function loadHistoryMessages(
       })
       const filtered = rows.filter((row) => row && row._phone === pickPhone)
       if (filtered.length > 0) return filtered
-    } catch (e) {
+    } catch (e: any) {
       logHistory(momai, `loadHistoryMessages: ${formatStorageError(e)}`)
     }
   }
@@ -2060,7 +2060,7 @@ async function loadHistoryMessages(
             await momai.storage.delete(key)
           } catch {}
         }
-      } catch (e) {
+      } catch (e: any) {
         logHistory(momai, `loadHistoryMessages backfill: ${formatStorageError(e)}`)
       }
     }
@@ -2156,7 +2156,7 @@ async function deleteHistoryMessages(
             }
           }
       }
-    } catch (e) {
+    } catch (e: any) {
       logHistory(momai, `deleteHistoryMessages (collections): ${formatStorageError(e)}`)
     }
   }
@@ -2204,7 +2204,7 @@ async function deleteHistoryMessages(
           removedCount += saved.length - filtered.length
         }
       }
-    } catch (e) {
+    } catch (e: any) {
       logHistory(momai, `deleteHistoryMessages (legacy ${key}): ${formatStorageError(e)}`)
     }
   }
@@ -2219,7 +2219,7 @@ async function deleteHistoryMessages(
  * Fail-closed when the phone is unknown so another account's contacts never
  * leak into a fresh session.
  */
-async function loadContacts(momai, { sources = [], phone = null } = {}) {
+async function loadContacts(momai: any, { sources = [], phone = null }: any = {}) {
   const pickPhone = typeof phone === 'string' ? phone.trim() : ''
   if (!pickPhone) return {}
   if (hasCollections(momai)) {
@@ -2227,7 +2227,7 @@ async function loadContacts(momai, { sources = [], phone = null } = {}) {
       const rows = await listAllCollection(momai, CONTACTS_COLLECTION, {
         where: { _phone: pickPhone }
       })
-      const map = {}
+      const map: Record<string, any> = {}
       for (const row of rows) {
         if (!row || row._phone !== pickPhone) continue
         if (typeof row.id === 'string' && row.id.endsWith('@lid')) {
@@ -2244,7 +2244,7 @@ async function loadContacts(momai, { sources = [], phone = null } = {}) {
         if (body.id) map[body.id] = body
       }
       if (Object.keys(map).length > 0) return map
-    } catch (e) {
+    } catch (e: any) {
       logHistory(momai, `loadContacts: ${formatStorageError(e)}`)
     }
   }
@@ -2282,7 +2282,7 @@ async function loadContacts(momai, { sources = [], phone = null } = {}) {
             await momai.storage.delete(key)
           } catch {}
         }
-      } catch (e) {
+      } catch (e: any) {
         logHistory(momai, `loadContacts backfill: ${formatStorageError(e)}`)
       }
     }
@@ -2461,7 +2461,7 @@ async function syncContacts(
         }
       }
     }
-  } catch (e) {
+  } catch (e: any) {
     logHistory(momai, `syncContacts: ${formatStorageError(e)}`)
     return { snapshot: snapshot || '{}', stats: { upserted: 0, removed: 0 } }
   }
@@ -3276,10 +3276,10 @@ function createBoundedMap(maxEntries = 500) {
   const max = Math.max(1, Number(maxEntries) || 1)
   const store = new Map()
   return {
-    get(key) {
+    get(key: any) {
       return store.get(key)
     },
-    set(key, value) {
+    set(key: any, value: any) {
       if (store.has(key)) store.delete(key)
       store.set(key, value)
       while (store.size > max) {
@@ -3288,13 +3288,13 @@ function createBoundedMap(maxEntries = 500) {
         store.delete(oldest)
       }
     },
-    del(key) {
+    del(key: any) {
       store.delete(key)
     },
-    delete(key) {
+    delete(key: any) {
       store.delete(key)
     },
-    has(key) {
+    has(key: any) {
       return store.has(key)
     },
     clear() {
@@ -3307,7 +3307,7 @@ function createBoundedMap(maxEntries = 500) {
 }
 
 /** Stores a timestamp in a bounded map, refreshing LRU order and pruning TTL. */
-function setBoundedTimestamp(map, key, nowMs, maxEntries = 500, ttlMs = 0) {
+function setBoundedTimestamp(map: any, key: any, nowMs: any, maxEntries = 500, ttlMs = 0) {
   if (!(map instanceof Map)) return
   const max = Math.max(1, Number(maxEntries) || 1)
   if (map.has(key)) map.delete(key)
@@ -3328,7 +3328,7 @@ function setBoundedTimestamp(map, key, nowMs, maxEntries = 500, ttlMs = 0) {
  * Prunes tombstone entries older than the retention window. `record` maps keys
  * to epoch seconds (legacy tombstone shape); mutates and returns removed count.
  */
-function pruneTimestampRecord(record, nowSec, retentionSec) {
+function pruneTimestampRecord(record: any, nowSec: any, retentionSec: any) {
   if (!record || typeof record !== 'object') return 0
   const cutoff = Number(nowSec) - Number(retentionSec)
   if (!Number.isFinite(cutoff)) return 0

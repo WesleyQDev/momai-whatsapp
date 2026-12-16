@@ -2,8 +2,12 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { createRequire } from 'node:module'
+// @ts-expect-error -- legacy CommonJS module uses module.exports, not ES exports
 import utils from '../worker-utils'
-import secureFs from '../fs-permissions'
+
+const nodeRequire = createRequire(import.meta.url)
+const secureFs: any = nodeRequire('../fs-permissions.ts')
 
 const {
   redactIdentifier,

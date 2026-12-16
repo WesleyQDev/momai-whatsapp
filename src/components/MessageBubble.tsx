@@ -517,6 +517,7 @@ function MessageBubbleImpl(props: MessageBubbleProps) {
             e.stopPropagation()
             onOpenMessageMenu(e.clientX, e.clientY, line)
           }}
+          data-msg-id={line.id || undefined}
           className={`group/bubble relative min-h-[3.6rem] rounded-lg bg-input/40 border p-2 select-text flex flex-col justify-center min-w-0 overflow-hidden flex-1 transition-all ${
             isSelectionMode ? 'cursor-pointer' : ''
           } ${
@@ -648,6 +649,7 @@ function MessageBubbleImpl(props: MessageBubbleProps) {
             e.stopPropagation()
             onOpenMessageMenu(e.clientX, e.clientY, line)
           }}
+          data-msg-id={line.id || undefined}
           className={`group/bubble relative select-text flex flex-col max-w-full min-w-0 transition-all ${
             isStickerMsg || isOnlyEmojiMsg
               ? 'bg-transparent border-transparent shadow-none p-0 overflow-visible'

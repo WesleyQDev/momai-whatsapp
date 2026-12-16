@@ -6,6 +6,7 @@ import * as runtimeModule from '../runtime'
 import manifest from '../manifest.json'
 
 const root = process.cwd()
+const worker = fs.readFileSync(path.join(root, 'background-worker.ts'), 'utf8')
 const automationDoc = fs.readFileSync(path.join(root, 'AUTOMATION.md'), 'utf8')
 const runtime = ((runtimeModule as any).default || runtimeModule) as {
   tools: unknown

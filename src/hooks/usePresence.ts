@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, COMMAND_PATH } from '../services/api'
-import { useExtensionEvents } from './useExtensionEvents'
+import { useExtensionEvents, type ExtensionEvent } from './useExtensionEvents'
 
 /** Presence fields exposed by the worker after the privacy rules are applied. */
 export interface PresenceInfo {

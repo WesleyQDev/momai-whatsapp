@@ -20,7 +20,15 @@
 
 const SECURE_STORAGE_TIMEOUT_MS = 5000
 
-const pending = new Map<string, { resolve: (value: any) => void; timeout: ReturnType<typeof setTimeout> }>()
+const pending = new Map<
+  string,
+  {
+    resolve: (value: any) => void
+    timeout: ReturnType<typeof setTimeout>
+    recordError: (reason: string) => void
+    recordSuccess: () => void
+  }
+>()
 let nextId = 1
 let lastError: string | null = null
 

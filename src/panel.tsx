@@ -33,7 +33,7 @@ import {
   isDifferentDay,
   isMediaPlaceholder
 } from './utils/messageDisplay'
-import { useExtensionEvents } from './hooks/useExtensionEvents'
+import { useExtensionEvents, type ExtensionEvent, type ExtensionEventData } from './hooks/useExtensionEvents'
 import { isSameChat } from './utils/chatJid'
 import { useI18n } from './hooks/useI18n'
 import { getChatBubbleClasses, getChatBubbleStyle, getChatBubbleTimeClasses } from './utils/chatBubble'
@@ -74,6 +74,13 @@ interface AttachedDocument {
   name: string
   size: number
   mimetype: string
+}
+
+interface WhatsAppReconnectCardData {
+  onClose?: () => void
+  qr?: string | { code?: string; qr?: string } | null
+  status?: string
+  [key: string]: unknown
 }
 
 const formatFileSize = (bytes?: number): string => {
@@ -1573,7 +1580,6 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
     setParticipantSearch('')
     setParticipantsError('')
     setInputContextMenu(null)
-    setParticipantContextMenu(null)
     setMessageContextMenu(null)
     setPinnedContextMenu(null)
     setReactionPicker(null)
@@ -4136,27 +4142,6 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
             }
           ]}
           onClose={() => setPinnedContextMenu(null)}
-          minWidth={170}
-        />
-      )}
-
-      {participantContextMenu && (
-        <ContextMenu
-          x={participantContextMenu.x}
-          y={participantContextMenu.y}
-          items={[
-            {
-              id: 'direct-message',
-              label: t('panel.send_direct'),
-              icon: (
-                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                </svg>
-              ),
-              onClick: () => handleSelectParticipant(participantContextMenu.participant)
-            }
-          ]}
-          onClose={() => setParticipantContextMenu(null)}
           minWidth={170}
         />
       )}

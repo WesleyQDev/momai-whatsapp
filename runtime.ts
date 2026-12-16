@@ -8,7 +8,7 @@ const manifest = require('./manifest.json')
 
 const VALID_EXT_ID = /^[a-z0-9-]+$/
 
-function _storageIdVariants(extId) {
+function _storageIdVariants(extId: any) {
   const id = String(extId || '').trim()
   if (!VALID_EXT_ID.test(id)) return []
   const canonical = id.startsWith('momai-') ? id.slice('momai-'.length) : id
@@ -16,7 +16,7 @@ function _storageIdVariants(extId) {
   return [...new Set([id, canonical, prefixed].filter((value) => VALID_EXT_ID.test(value)))]
 }
 
-function _isInsideDir(rootDir, candidate) {
+function _isInsideDir(rootDir: any, candidate: any) {
   const path = require('node:path')
   const root = path.resolve(rootDir)
   const resolved = path.resolve(candidate)

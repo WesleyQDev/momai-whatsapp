@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { API_BASE, flush, sdkMocks } from './helpers/panel'
 
 
-const API_BASE = 'http://127.0.0.1:8050'
 
 vi.mock('momai:sdk', () => ({
   default: {

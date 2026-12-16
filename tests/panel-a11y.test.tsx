@@ -87,7 +87,7 @@ describe('panel accessibility (UI-07/UI-17/UI-18)', () => {
     ])
     await flush()
 
-    const msgEl = container.querySelector('#msg-1000')!
+    const msgEl = container.querySelector('[data-msg-id="msg-1"]')!
     await act(async () => {
       msgEl.dispatchEvent(
         new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 })
