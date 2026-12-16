@@ -587,8 +587,7 @@ const PLACEHOLDERS = [
   { token: '{contact}', label: 'Contato' },
   { token: '{message}', label: 'Texto' },
   { token: '{timestamp}', label: 'Horário' },
-  { token: '{isGroup}', label: 'É grupo' },
-  { token: '{event.imageDataUri}', label: 'Imagem' }
+  { token: '{isGroup}', label: 'É grupo' }
 ]
 
 const ENTITY_PARAMS = new Set(['contact'])
@@ -672,7 +671,7 @@ function formatWhenI18n(t: TranslateFn, when?: AutomationWhen): string {
 }
 
 // Ao editar uma ação, remove valores que são apenas um placeholder solto de
-// outro contexto (ex.: "{event.imageDataUri}") salvos por versões antigas.
+// outro contexto (ex.: "{event.campo}") salvos por versões antigas.
 const SOLO_PLACEHOLDER = /^\{[a-zA-Z0-9_.]+\}$/
 function cleanSavedArgs(args?: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {}
@@ -756,7 +755,7 @@ function AutomationsModal({ open, onClose }: { open: boolean; onClose: () => voi
     for (const [key, param] of Object.entries(def?.parameters?.properties || {})) {
       const d = param && param.default
       // Não pré-preenche placeholders {token} vindos do schema de outra
-      // extensão (ex.: {event.imageDataUri} do Vision).
+      // extensão (ex.: {event.campo}).
       out[key] = typeof d === 'string' && d.includes('{') ? '' : (d ?? '')
     }
     return out

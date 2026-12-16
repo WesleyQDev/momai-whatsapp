@@ -69,7 +69,7 @@
             "timestamp": {
               "label": "Time"
             },
-            "imageDataUri": {
+            "image": {
               "label": "Image / Media"
             }
           }
@@ -161,7 +161,7 @@
             "timestamp": {
               "label": "Hora"
             },
-            "imageDataUri": {
+            "image": {
               "label": "Imagen / Multimedia"
             }
           }
@@ -249,7 +249,7 @@
             "timestamp": {
               "label": "Heure"
             },
-            "imageDataUri": {
+            "image": {
               "label": "Image / Média"
             }
           }
@@ -337,7 +337,7 @@
             "timestamp": {
               "label": "Uhrzeit"
             },
-            "imageDataUri": {
+            "image": {
               "label": "Bild / Medien"
             }
           }
@@ -425,7 +425,7 @@
             "timestamp": {
               "label": "Ora"
             },
-            "imageDataUri": {
+            "image": {
               "label": "Immagine / Media"
             }
           }
@@ -488,7 +488,9 @@
   "sidebar": true,
   "permissions": [
     "network",
-    "filesystem:read"
+    "filesystem:read",
+    "filesystem:write",
+    "process"
   ],
   "sdkVersion": 1,
   "momai_compat": ">=1.23.0",
@@ -589,18 +591,111 @@
             "tool": "list_contacts"
           }
         },
+        "senderName": {
+          "label": "Nome de quem enviou",
+          "type": "string",
+          "description": "Nome de quem enviou dentro do grupo (quando isGroup)"
+        },
+        "contactJid": {
+          "label": "JID da conversa",
+          "type": "string",
+          "description": "JID da conversa (@s.whatsapp.net ou @g.us)",
+          "x-options-source": {
+            "tool": "list_contacts"
+          }
+        },
+        "senderJid": {
+          "label": "JID do remetente",
+          "type": "string",
+          "description": "JID de quem enviou a mensagem",
+          "x-options-source": {
+            "tool": "list_contacts"
+          }
+        },
+        "id": {
+          "label": "ID da mensagem",
+          "type": "string",
+          "description": "Identificador da mensagem (permite responder citando)"
+        },
+        "quoted": {
+          "label": "Mensagem citada",
+          "type": "object",
+          "description": "Dados da mensagem respondida/citada, quando houver"
+        },
         "message": {
           "label": "Palavra-chave na Mensagem",
           "type": "string",
           "description": "Dispara quando a mensagem contiver este texto"
         },
+        "audio": {
+          "label": "Áudio",
+          "type": "string",
+          "description": "Nome do arquivo de áudio salvo pela extensão"
+        },
+        "sticker": {
+          "label": "Figurinha",
+          "type": "string",
+          "description": "Nome do arquivo de figurinha salvo pela extensão"
+        },
+        "image": {
+          "label": "Imagem",
+          "type": "string",
+          "description": "Nome do arquivo de imagem salvo pela extensão"
+        },
+        "document": {
+          "label": "Documento",
+          "type": "string",
+          "description": "Nome do arquivo de documento salvo pela extensão"
+        },
+        "documentName": {
+          "label": "Nome do documento",
+          "type": "string",
+          "description": "Nome original do documento enviado"
+        },
+        "video": {
+          "label": "Vídeo",
+          "type": "string",
+          "description": "Nome do arquivo de vídeo salvo pela extensão"
+        },
+        "recentMedia": {
+          "label": "Mídias recentes",
+          "type": "array",
+          "description": "Últimas mídias dessa conversa (fotos/documentos/vídeos)"
+        },
+        "contactAvatar": {
+          "label": "Avatar do contato",
+          "type": "string",
+          "description": "URL do avatar do contato ou grupo"
+        },
         "timestamp": {
           "label": "Horário",
-          "type": "number"
+          "type": "number",
+          "description": "Momento da mensagem em segundos"
         },
-        "imageDataUri": {
-          "label": "Imagem / Mídia",
-          "type": "image"
+        "isGroup": {
+          "label": "É grupo",
+          "type": "boolean",
+          "description": "Indica se a mensagem partiu de um grupo"
+        },
+        "isStatus": {
+          "label": "É status",
+          "type": "boolean",
+          "description": "Indica se a mensagem é um status (story)"
+        },
+        "statusContext": {
+          "label": "Contexto do status",
+          "type": "object",
+          "description": "Contexto da mensagem quando isStatus é verdadeiro"
+        },
+        "groupName": {
+          "label": "Nome do grupo",
+          "type": "string",
+          "description": "Nome do grupo quando isGroup é verdadeiro"
+        },
+        "defaultContact": {
+          "label": "Contato padrão",
+          "type": "string",
+          "description": "Contato padrão configurado na extensão"
         }
       }
     },
@@ -612,6 +707,59 @@
     },
     "message_status": {
       "label": "Status da Mensagem Atualizado"
+    },
+    "message_reaction": {
+      "label": "Reação em Mensagem",
+      "fields": {
+        "messageId": {
+          "label": "ID da mensagem",
+          "type": "string"
+        },
+        "jid": {
+          "label": "Conversa",
+          "type": "string"
+        },
+        "emoji": {
+          "label": "Emoji",
+          "type": "string"
+        },
+        "fromMe": {
+          "label": "Enviada por mim",
+          "type": "boolean"
+        }
+      }
+    },
+    "conversation_read": {
+      "label": "Conversa Marcada como Lida",
+      "fields": {
+        "contactJid": {
+          "label": "Conversa",
+          "type": "string",
+          "x-options-source": {
+            "tool": "list_contacts"
+          }
+        }
+      }
+    },
+    "badge_update": {
+      "label": "Badge de Não Lidas Atualizado",
+      "fields": {
+        "extensionId": {
+          "label": "Extensão",
+          "type": "string"
+        },
+        "count": {
+          "label": "Possui não lidas",
+          "type": "boolean"
+        },
+        "contactJid": {
+          "label": "Conversa",
+          "type": "string",
+          "x-options-source": {
+            "tool": "list_contacts"
+          }
+        }
+      }
     },
     "presence_update": {
       "label": "Presença do Contato Atualizada",
@@ -649,8 +797,7 @@
       "parameters": {
         "type": "object",
         "required": [
-          "contact",
-          "message"
+          "contact"
         ],
         "properties": {
           "contact": {
@@ -662,12 +809,27 @@
           },
           "message": {
             "type": "string",
-            "description": "Texto da mensagem"
+            "description": "Texto da mensagem (opcional para figurinha; usado como legenda em mídias)"
           },
           "image": {
             "type": "string",
-            "description": "Imagem a enviar (data URI, base64 puro ou caminho de arquivo .jpg/.png/.webp). O texto vira a legenda.",
-            "default": "{event.imageDataUri}"
+            "description": "Imagem a enviar (data URI, base64 puro ou caminho de arquivo .jpg/.png/.webp). O texto vira a legenda."
+          },
+          "statusContext": {
+            "type": "object",
+            "description": "Contexto do status quando a resposta é enviada a um status (obtido no evento whatsapp_message)"
+          },
+          "quoted": {
+            "type": "object",
+            "description": "Mensagem citada para responder (objeto quoted do evento, com id/stanzaId e dados de exibição)"
+          },
+          "quotedMessage": {
+            "type": "object",
+            "description": "Alias legado de quoted aceito pelo handler"
+          },
+          "quotedMessageId": {
+            "type": "string",
+            "description": "Alias legado para citar apenas pelo ID da mensagem"
           },
           "documents": {
             "type": "array",
@@ -723,7 +885,9 @@
             "description": "Argumentos da chamada avaliada."
           }
         }
-      }
+      },
+      "permission": "allow",
+      "uiOnly": true
     },
     {
       "name": "show_connection_qr",
@@ -837,6 +1001,7 @@
     {
       "name": "remove_contact",
       "description": "Remove um contato ou grupo do monitoramento",
+      "permission": "ask",
       "parameters": {
         "type": "object",
         "required": [
@@ -922,6 +1087,10 @@
           "force": {
             "type": "boolean",
             "description": "Refaz a assinatura de presença ignorando o cache da sessão"
+          },
+          "jid": {
+            "type": "string",
+            "description": "Alias legado de jids para um único contato aceito pelo handler"
           }
         }
       }
@@ -939,6 +1108,10 @@
           "jid": {
             "type": "string",
             "description": "JID do grupo (@g.us)"
+          },
+          "groupJid": {
+            "type": "string",
+            "description": "Alias legado de jid aceito pelo handler"
           }
         }
       }
@@ -955,7 +1128,8 @@
     {
       "name": "set_presence_privacy",
       "label": "Alterar Privacidade de Presença",
-      "description": "Altera as regras de visibilidade de presença. Modos: all (Todos), contacts (Meus contatos), except (Meus contatos exceto...), none (Ninguém). Aceita policy completa, feature+rule ou contact+feature+rule para exceções por contato.",
+      "description": "Altera as regras de visibilidade de presença. Modos: all (Todos), contacts (Meus contatos), except (Meus contatos exceto...), none (Ninguém). Informe exatamente uma forma: policy completa, feature+rule, contact+feature+rule para exceções por contato, ou reset=true.",
+      "permission": "ask",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1013,6 +1187,7 @@
     {
       "name": "open_document",
       "description": "Abre um documento recebido no aplicativo padrão do computador (Word para .docx, Acrobat/navegador para .pdf)",
+      "permission": "ask",
       "parameters": {
         "type": "object",
         "required": [
@@ -1115,6 +1290,7 @@
     {
       "name": "delete_message",
       "description": "Deleta todas as mensagens de um contato ou grupo do histórico.",
+      "permission": "ask",
       "parameters": {
         "type": "object",
         "required": [
@@ -1131,6 +1307,7 @@
     {
       "name": "send_reaction",
       "description": "Envia ou remove uma reação com emoji em uma mensagem do WhatsApp.",
+      "permission": "ask",
       "parameters": {
         "type": "object",
         "required": [
@@ -1149,6 +1326,22 @@
           "emoji": {
             "type": "string",
             "description": "Emoji da reação"
+          },
+          "fromMe": {
+            "type": "boolean",
+            "description": "Indica se a mensagem alvo foi enviada pela própria conta"
+          },
+          "participant": {
+            "type": "string",
+            "description": "JID do participante autor da mensagem em grupos"
+          },
+          "jid": {
+            "type": "string",
+            "description": "Alias legado de contact aceito pelo handler"
+          },
+          "id": {
+            "type": "string",
+            "description": "Alias legado de messageId aceito pelo handler"
           }
         }
       }
@@ -1157,6 +1350,7 @@
       "name": "send_voice_note",
       "label": "Enviar Áudio / Mensagem de Voz (TTS)",
       "description": "Converte um texto em áudio usando o TTS atualmente configurado na MomAI e envia como mensagem de voz ou áudio para um contato ou grupo do WhatsApp.",
+      "permission": "ask",
       "parameters": {
         "type": "object",
         "required": [
@@ -1178,9 +1372,350 @@
           "ptt": {
             "type": "boolean",
             "description": "Se true (padrão), envia como mensagem de voz gravada no microfone (Push-To-Talk) com waveform. Se false, envia como arquivo de áudio."
+          },
+          "jid": {
+            "type": "string",
+            "description": "Alias legado de contact aceito pelo handler"
+          },
+          "message": {
+            "type": "string",
+            "description": "Alias legado de text aceito pelo handler"
           }
         }
       }
+    },
+    {
+      "name": "disconnect",
+      "description": "Internal UI command: desconecta o WhatsApp e limpa a sessão local.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "restart",
+      "description": "Internal UI command: solicita conexão/QR do WhatsApp.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "force": {
+            "type": "boolean",
+            "description": "Descarta a sessão salva e força um novo pareamento por QR"
+          }
+        }
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "request_qr",
+      "description": "Internal UI command: solicita conexão/QR do WhatsApp.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "force": {
+            "type": "boolean",
+            "description": "Descarta a sessão salva e força um novo pareamento por QR"
+          }
+        }
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "restart_auth",
+      "description": "Internal UI command: reinicia a autenticação do WhatsApp forçando um novo QR code.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "force": {
+            "type": "boolean",
+            "description": "Descarta a sessão salva e força um novo pareamento por QR (padrão true para restart_auth)"
+          }
+        }
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "flush_history",
+      "description": "Internal UI command: persiste o histórico de mensagens em memória.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "flush_credentials",
+      "description": "Internal UI command: recriptografa/backupeia as credenciais e persiste o histórico.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "panel",
+      "description": "Internal UI command: retorna os dados do painel.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "process_notification",
+      "description": "Internal UI command: prepara os dados de notificação (TTS e mídias).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "contact": {
+            "type": "string"
+          },
+          "senderName": {
+            "type": "string"
+          },
+          "groupName": {
+            "type": "string"
+          },
+          "contactJid": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "isGroup": {
+            "type": "boolean"
+          },
+          "isStatus": {
+            "type": "boolean"
+          },
+          "isNoteToSelf": {
+            "type": "boolean"
+          },
+          "audio": {
+            "type": "string"
+          },
+          "sticker": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "document": {
+            "type": "string"
+          },
+          "documentName": {
+            "type": "string"
+          },
+          "video": {
+            "type": "string"
+          }
+        }
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "delete_chat_messages",
+      "description": "Internal UI command: apaga mensagens específicas de uma conversa.",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "jid",
+          "messages"
+        ],
+        "properties": {
+          "jid": {
+            "type": "string"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "timestamp": {
+                  "type": "number"
+                },
+                "fromMe": {
+                  "type": "boolean"
+                },
+                "participant": {
+                  "type": "string"
+                },
+                "senderJid": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "deleteForEveryone": {
+            "type": "boolean"
+          }
+        }
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "fetch_gifs",
+      "description": "Internal UI command: busca GIFs para o seletor de mídia.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "number"
+          }
+        }
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "get_actions",
+      "description": "Internal UI command: retorna as ações de automação configuradas.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "set_actions",
+      "description": "Internal UI command: salva as ações de automação configuradas.",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "actions"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                },
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                },
+                "when": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "target",
+                "tool"
+              ]
+            }
+          }
+        }
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "get_settings",
+      "description": "Internal UI command: retorna as configurações de notificação.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "update_settings",
+      "description": "Internal UI command: atualiza as configurações de notificação.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "notificationsDisabled": {
+            "type": "boolean"
+          },
+          "statusNotificationsDisabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "get_stickers",
+      "description": "Internal UI command: lista as figurinhas salvas pela extensão.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "history_overlay_presence",
+      "description": "Internal UI command: anuncia presença do overlay de conversa (opened/heartbeat/closed).",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "jid"
+        ],
+        "properties": {
+          "jid": {
+            "type": "string"
+          },
+          "contactJid": {
+            "type": "string",
+            "description": "Alias de jid aceito pelo handler"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "opened",
+              "heartbeat",
+              "closed"
+            ]
+          }
+        }
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "toggle_monitoring",
+      "description": "Internal UI command: alterna o monitoramento de um contato.",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "contact"
+        ],
+        "properties": {
+          "contact": {
+            "type": "string"
+          }
+        }
+      },
+      "permission": "allow",
+      "uiOnly": true
     }
   ],
   "routes": [
@@ -1211,11 +1746,15 @@
     }
   ],
   "storage": {
-    "description": "Guarda sua conexão do WhatsApp, os contatos escolhidos e as mensagens recentes neste computador.",
+    "description": "Stores your WhatsApp connection, contacts and recent messages on this computer.",
     "locations": [
       "baileys-auth/",
-      "extension.db (histórico de mensagens)",
-      "*.json (contatos, settings)"
+      "extension.db (message history)",
+      "audio/",
+      "images/",
+      "stickers/",
+      "documents/",
+      "videos/"
     ],
     "collections": [
       {
@@ -1242,13 +1781,6 @@
     ],
     "sessionFiles": true
   },
-  "voiceHooks": {
-    "reply": {
-      "tool": "get_history",
-      "promptTemplate": "[INSTRUCAO: O usuario esta respondendo a \"{contactName}\" no WhatsApp. A ultima mensagem dele foi: \"{lastMessage}\". Use a ferramenta send_message para enviar a resposta. NAO responda no chat, apenas execute o send_message.]"
-    }
-  },
-  "persistOnQuit": "flush_credentials",
   "theme": {
     "gradient": "from-emerald-500 to-green-600",
     "accent": "emerald"

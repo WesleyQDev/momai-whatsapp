@@ -2073,7 +2073,7 @@ async function addUnreadBadge(jid) {
   }
   momai.sendEvent('badge_update', {
     extensionId: 'momai-whatsapp',
-    count: true,
+    count: unreadBadgeJids.size > 0,
     contactJid: jid
   })
 }
@@ -2091,7 +2091,8 @@ async function removeUnreadBadge(jid) {
   if (changed) persistUnreadBadges()
   momai.sendEvent('badge_update', {
     extensionId: 'momai-whatsapp',
-    count: unreadBadgeJids.size > 0
+    count: unreadBadgeJids.size > 0,
+    contactJid: jid
   })
   return changed
 }
@@ -5552,7 +5553,8 @@ process.on('message', async (msg) => {
   if (msg.type === 'execute') {
     try {
       let result
-      switch (msg.payload?.toolName) {
+      const toolName = msg.payload?.toolName
+      switch (toolName) {
         case 'send_message': {
           const args = msg.payload.args || {}
           const cmdStart = Date.now()
@@ -5867,8 +5869,7 @@ process.on('message', async (msg) => {
           }
           break
         }
-        case 'send_reaction':
-        case 'react_to_message': {
+        case 'send_reaction': {
           const args = msg.payload.args || {}
           const contact = String(args.contact || args.jid || '').trim()
           const messageId = String(args.messageId || args.id || '').trim()
@@ -6306,8 +6307,9 @@ process.on('message', async (msg) => {
           break
         }
         case 'restart':
-        case 'request_qr': {
-          const forcePairing = Boolean(msg.payload.args?.force)
+        case 'request_qr':
+        case 'restart_auth': {
+          const forcePairing = toolName === 'restart_auth' || Boolean(msg.payload.args?.force)
           if (connected) {
             result = { ok: true, connected: true }
             break
@@ -6459,6 +6461,10 @@ process.on('message', async (msg) => {
             await loadChatHistory()
           }
           const rawJid = String(msg.payload?.args?.jid || msg.payload?.args?.contactJid || '').trim()
+          if (!rawJid) {
+            result = { ok: false, error: 'jid is required' }
+            break
+          }
           const limit = Math.min(Math.max(Number(msg.payload?.args?.limit) || 100, 1), 200)
           const targetStandard = resolveStandardJid(rawJid) || rawJid
           const rawDigits = rawJid.split('@')[0].replace(/\D/g, '')
@@ -6809,9 +6815,6 @@ process.on('message', async (msg) => {
             await removeUnreadBadge(target).catch(() => { })
           }
 
-          if (deleted > 0) {
-            momai.sendEvent('history_updated', { count: chatHistory.length })
-          }
           result = { ok: true, deleted, remaining: chatHistory.length }
           break
         }
@@ -6921,10 +6924,6 @@ process.on('message', async (msg) => {
 
           const deletedCount = before - chatHistory.length
           schedulePersistChatHistory()
-
-          if (deletedCount > 0) {
-            momai.sendEvent('history_updated', { count: chatHistory.length })
-          }
 
           result = { ok: true, deleted: deletedCount, remaining: chatHistory.length }
           break
@@ -7157,8 +7156,7 @@ process.on('message', async (msg) => {
           }
           break
         }
-        case 'disconnect':
-        case 'logout': {
+        case 'disconnect': {
           preventAutoReconnect = true
           connected = false
           lastQr = null
@@ -7280,7 +7278,12 @@ process.on('message', async (msg) => {
               }
             }
           } else {
-            result = await getPanelData()
+            result = {
+              ok: false,
+              error: toolName
+                ? `Ferramenta desconhecida: ${toolName}`
+                : 'Ferramenta não informada.'
+            }
           }
           break
         }

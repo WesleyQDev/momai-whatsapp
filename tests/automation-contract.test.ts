@@ -27,4 +27,10 @@ describe('automation contract (item 9)', () => {
       true
     )
   })
+
+  it('does not advertise the ghost imageDataUri payload field', () => {
+    expect(automationDoc).not.toContain('imageDataUri')
+    expect(JSON.stringify(manifest)).not.toContain('imageDataUri')
+    expect(worker).not.toContain("sendEvent('history_updated'")
+  })
 })
