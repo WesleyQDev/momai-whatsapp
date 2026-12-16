@@ -14,6 +14,10 @@ const {
   parsePresenceData,
   applyPresencePolicy,
   isPresenceFresh,
+  isPresenceCacheFresh,
+  filterPresenceCache,
+  subjectKeys,
+  PRESENCE_CACHE_TTL_MS,
   PRIVACY_MODES
 } = privacy as any
 
@@ -132,16 +136,19 @@ describe('WhatsApp privacy mirror', () => {
     expect(policy.lastSeen.mode).toBe('except')
   })
 
-  it('falls back to all when the categories are missing (the server already gates visibility)', () => {
+  it('fails closed to none when the categories are missing or unknown', () => {
     const policy = derivePolicyFromWhatsAppPrivacy({})
-    expect(policy.online.mode).toBe('all')
-    expect(policy.lastSeen.mode).toBe('all')
+    expect(policy.online.mode).toBe('none')
+    expect(policy.lastSeen.mode).toBe('none')
+    const unknown = derivePolicyFromWhatsAppPrivacy({ last: 'everyone', online: 'mystery' })
+    expect(unknown.online.mode).toBe('none')
+    expect(unknown.lastSeen.mode).toBe('none')
   })
 
-  it('starts permissive until the account categories are known', () => {
+  it('starts fail-closed until the account categories are known', () => {
     const policy = createDefaultPolicy()
-    expect(policy.online.mode).toBe('all')
-    expect(policy.lastSeen.mode).toBe('all')
+    expect(policy.online.mode).toBe('none')
+    expect(policy.lastSeen.mode).toBe('none')
     expect(policy.customized).toBe(false)
   })
 })
@@ -166,5 +173,50 @@ describe('presence parsing', () => {
     expect(isPresenceFresh(entry, 1_500, 1_000)).toBe(true)
     expect(isPresenceFresh(entry, 2_500, 1_000)).toBe(false)
     expect(isPresenceFresh({}, 2_500, 1_000)).toBe(false)
+  })
+})
+
+describe('presence subject keys for LID aliases (SEC-03)', () => {
+  it('matches phone exceptions/overrides for a subject resolved through @lid', () => {
+    const lidSubject = {
+      jid: '4248494461149@lid',
+      lid: '4248494461149@lid',
+      phone: '5541999999999',
+      phoneJid: '5541999999999@s.whatsapp.net',
+      isContact: true
+    }
+    const policy = normalizePolicy({
+      online: { mode: 'except', exceptions: ['5541999999999'] },
+      lastSeen: { mode: 'contacts' },
+      perContact: { '5541999999999': { online: { mode: 'none' } } }
+    })
+    expect(policyAllows(policy, 'online', lidSubject)).toBe(false)
+    expect(policyAllows(policy, 'lastSeen', lidSubject)).toBe(true)
+    const keys = subjectKeys(lidSubject)
+    expect(keys.has('5541999999999')).toBe(true)
+    expect(keys.has('4248494461149@lid')).toBe(true)
+  })
+
+  it('keeps the LID exception key working too', () => {
+    const lidSubject = { jid: '4248494461149@lid', phone: null, isContact: true }
+    const rule = { mode: 'except', exceptions: ['4248494461149@lid'] }
+    expect(ruleAllows(rule, lidSubject)).toBe(false)
+  })
+})
+
+describe('presence cache TTL and re-gating (SEC-07)', () => {
+  it('drops stale entries without a recent timestamp', () => {
+    const now = 10_000_000
+    const fresh = { lastSeen: 123, updatedAt: now - 1_000 }
+    const stale = { lastSeen: 456, updatedAt: now - PRESENCE_CACHE_TTL_MS - 1 }
+    expect(isPresenceCacheFresh(fresh, now)).toBe(true)
+    expect(isPresenceCacheFresh(stale, now)).toBe(false)
+    expect(isPresenceCacheFresh({ lastSeen: 456 }, now)).toBe(false)
+    const filtered = filterPresenceCache(
+      { a: fresh, b: stale, c: { lastSeen: 0, updatedAt: now } },
+      now
+    )
+    expect(Object.keys(filtered)).toEqual(['a'])
+    expect(filtered.a.lastSeen).toBe(123)
   })
 })

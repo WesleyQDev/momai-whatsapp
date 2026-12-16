@@ -189,14 +189,14 @@ const CONNECTION_QR_CARD_TYPE = 'whatsapp-connection-qr'
 
 /**
  * Builds the model instruction + chat card for the `show_connection_qr` tool.
- * The card always goes to the chat: ready (qr + expiresIn), pending (the QR is
- * still being generated) or an "already connected" guidance without a card.
- * Pure so the tool contract can be unit-tested without booting the worker.
+ * Pairing QR payloads are bearer secrets and must never travel back in a tool
+ * result/transcript, so the card starts pending and fills itself only from the
+ * live `qr_code` event delivered to the authenticated UI.
  *
- * @param {{ connected?: boolean, qr?: string | null, expiresIn?: number, now?: number }} input
+ * @param {{ connected?: boolean, now?: number }} input
  * @returns {{ ok: boolean, connected?: boolean, pending?: boolean, instruction: string, structuredResponse?: { type: string, data: Record<string, unknown> } }}
  */
-function buildConnectionQrCardResult({ connected = false, qr = null, expiresIn = 0, now = Date.now() } = {}) {
+function buildConnectionQrCardResult({ connected = false, now = Date.now() } = {}) {
   const generatedAt = Number(now) || Date.now()
   if (connected) {
     return {
@@ -204,19 +204,6 @@ function buildConnectionQrCardResult({ connected = false, qr = null, expiresIn =
       connected: true,
       instruction:
         'WhatsApp is already connected. Tell the user it is ready to use and do not show QR or pairing instructions.'
-    }
-  }
-  const expiresInSeconds = Math.ceil(Number(expiresIn) || 0)
-  if (typeof qr === 'string' && qr && expiresInSeconds > 0) {
-    return {
-      ok: true,
-      instruction:
-        'A connection QR card is displayed in the chat. Ask the user to scan it with WhatsApp > Linked devices ' +
-        'and continue only after it turns connected; do not write step-by-step pairing instructions.',
-      structuredResponse: {
-        type: CONNECTION_QR_CARD_TYPE,
-        data: { state: 'ready', qr, expiresIn: expiresInSeconds, generatedAt }
-      }
     }
   }
   return {
@@ -1886,8 +1873,6 @@ function summarizeBaileysDetail(source) {
   const fromErr =
     source.err?.message ||
     source.error?.message ||
-    source.err?.stack ||
-    source.error?.stack ||
     (typeof source.error === 'string' ? source.error : '') ||
     (typeof source.err === 'string' ? source.err : '') ||
     ''
@@ -1985,42 +1970,78 @@ function logHistory(momai, message) {
 
 /** One row per message; never rewrites history. Fire-and-forget safe. */
 async function trackHistoryMessage(momai, entry, phone) {
+  // Fail closed: an unscoped row would be readable by a different account.
+  if (!phone) return
   if (!hasCollections(momai)) return
   try {
-    await momai.collections.insert(MESSAGES_COLLECTION, { ...entry, _phone: phone || null })
+    await momai.collections.insert(MESSAGES_COLLECTION, { ...entry, _phone: phone })
   } catch (e) {
-    logHistory(momai, `trackHistoryMessage: ${e.message}`)
+    logHistory(momai, `trackHistoryMessage: ${formatStorageError(e)}`)
   }
 }
 
+const COLLECTION_PAGE_LIMIT = 500
+const COLLECTION_MAX_PAGES = 1000
+
+function formatStorageError(error: any): string {
+  if (!error) return 'unknown error'
+  const code = error.code ? `[${error.code}] ` : ''
+  return code + String(error.message || error)
+}
+
+function isNotFoundError(error: any): boolean {
+  if (!error) return false
+  if (error.code === 'not_found') return true
+  return /not[_ ]?found|no such file/i.test(String(error.message || error))
+}
+
 /**
- * Collection first (filtered by phone when given), legacy KV sources second
- * with best-effort backfill stamped from the source key. Returns the raw
- * rows; callers enrich and cap in memory as before.
+ * Reads every page of a collection query. The host clamps `list` to 500 rows,
+ * so callers that migrate/diff whole tables must page explicitly.
+ */
+async function listAllCollection(momai, name, opts: Record<string, any> = {}, pageSize = COLLECTION_PAGE_LIMIT) {
+  if (!hasCollections(momai)) return []
+  const size = Math.max(1, Math.min(Number(pageSize) || COLLECTION_PAGE_LIMIT, COLLECTION_PAGE_LIMIT))
+  const all = []
+  for (let page = 0; page < COLLECTION_MAX_PAGES; page += 1) {
+    const offset = all.length
+    const rows = await momai.collections.list(name, { ...opts, limit: size, offset })
+    if (!Array.isArray(rows) || rows.length === 0) break
+    all.push(...rows)
+    if (rows.length < size) break
+  }
+  return all
+}
+
+/**
+ * Collection first (filtered by phone), legacy KV sources second with
+ * best-effort backfill stamped from the source key. Returns the raw rows.
+ * Fail-closed: callers must provide the account phone; unscoped reads are
+ * refused so another account's history can never surface before pairing.
  */
 async function loadHistoryMessages(
   momai,
   opts: { sources?: Array<string | { key: string; phone?: string | null }>; phone?: string | null } = {}
 ) {
   const { sources = [], phone = null } = opts
-  const pickPhone = phone
+  const pickPhone = typeof phone === 'string' ? phone.trim() : ''
+  if (!pickPhone) return []
   if (hasCollections(momai)) {
     try {
-      const rows = await momai.collections.list(MESSAGES_COLLECTION, {
-        limit: HISTORY_LIST_LIMIT
+      const rows = await listAllCollection(momai, MESSAGES_COLLECTION, {
+        where: { _phone: pickPhone }
       })
-      if (Array.isArray(rows) && rows.length > 0) {
-        const filtered =
-          pickPhone === null ? rows : rows.filter((row) => row._phone === pickPhone)
-        if (filtered.length > 0) return filtered
-      }
+      const filtered = rows.filter((row) => row && row._phone === pickPhone)
+      if (filtered.length > 0) return filtered
     } catch (e) {
-      logHistory(momai, `loadHistoryMessages: ${e.message}`)
+      logHistory(momai, `loadHistoryMessages: ${formatStorageError(e)}`)
     }
   }
   for (const source of sources) {
     const key = typeof source === 'string' ? source : source.key
-    const sourcePhone = typeof source === 'string' ? null : source.phone || null
+    const sourcePhone =
+      typeof source === 'string' ? pickPhone : String(source.phone || pickPhone)
+    if (!key || sourcePhone !== pickPhone) continue
     let saved = null
     try {
       saved = await momai.storage.get(key)
@@ -2031,14 +2052,16 @@ async function loadHistoryMessages(
         for (const message of saved) {
           await momai.collections.insert(MESSAGES_COLLECTION, {
             ...message,
-            _phone: sourcePhone
+            _phone: pickPhone
           })
         }
-        try {
-          await momai.storage.delete(key)
-        } catch {}
+        if (typeof momai.storage.delete === 'function') {
+          try {
+            await momai.storage.delete(key)
+          } catch {}
+        }
       } catch (e) {
-        logHistory(momai, `loadHistoryMessages backfill: ${e.message}`)
+        logHistory(momai, `loadHistoryMessages backfill: ${formatStorageError(e)}`)
       }
     }
     return saved
@@ -2090,17 +2113,17 @@ async function deleteHistoryMessages(
   opts: { sources?: Array<string | { key: string; phone?: string | null }>; phone?: string | null } = {}
 ) {
   const { sources = [], phone = null } = opts
-  const pickPhone = phone
+  const pickPhone = typeof phone === 'string' ? phone.trim() : ''
+  if (!pickPhone) return { removed: 0 }
   let removedCount = 0
 
   if (hasCollections(momai)) {
     try {
-      const rows = await momai.collections.list(MESSAGES_COLLECTION, {
-        limit: HISTORY_LIST_LIMIT * 10
+      const rows = await listAllCollection(momai, MESSAGES_COLLECTION, {
+        where: { _phone: pickPhone }
       })
-      if (Array.isArray(rows) && rows.length > 0) {
-        for (const row of rows) {
-          if (pickPhone !== null && row._phone && row._phone !== pickPhone) continue
+      for (const row of rows) {
+          if (!row || row._phone !== pickPhone) continue
           const rowJid = row.jid || ''
           const rowSender = row.senderJid || ''
           const rowReply = row.replyJid || ''
@@ -2132,15 +2155,17 @@ async function deleteHistoryMessages(
               removedCount++
             }
           }
-        }
       }
     } catch (e) {
-      logHistory(momai, `deleteHistoryMessages (collections): ${e.message}`)
+      logHistory(momai, `deleteHistoryMessages (collections): ${formatStorageError(e)}`)
     }
   }
 
   for (const source of sources) {
     const key = typeof source === 'string' ? source : source.key
+    const sourcePhone =
+      typeof source === 'string' ? pickPhone : String(source.phone || pickPhone)
+    if (!key || sourcePhone !== pickPhone) continue
     try {
       const saved = await momai.storage.get(key)
       if (Array.isArray(saved) && saved.length > 0) {
@@ -2171,12 +2196,16 @@ async function deleteHistoryMessages(
           return !matches
         })
         if (filtered.length !== saved.length) {
-          await momai.storage.set(key, filtered)
+          if (filtered.length === 0 && typeof momai.storage.delete === 'function') {
+            await momai.storage.delete(key)
+          } else {
+            await momai.storage.set(key, filtered)
+          }
           removedCount += saved.length - filtered.length
         }
       }
     } catch (e) {
-      logHistory(momai, `deleteHistoryMessages (legacy ${key}): ${e.message}`)
+      logHistory(momai, `deleteHistoryMessages (legacy ${key}): ${formatStorageError(e)}`)
     }
   }
 
@@ -2187,17 +2216,20 @@ async function deleteHistoryMessages(
 /**
  * Rebuilds the contacts map from one row per contact. Falls back to legacy
  * whole-map keys once, backfilling stamped rows and deleting the legacy key.
+ * Fail-closed when the phone is unknown so another account's contacts never
+ * leak into a fresh session.
  */
 async function loadContacts(momai, { sources = [], phone = null } = {}) {
-  const pickPhone = phone === undefined ? null : phone
+  const pickPhone = typeof phone === 'string' ? phone.trim() : ''
+  if (!pickPhone) return {}
   if (hasCollections(momai)) {
     try {
-      const rows = await momai.collections.list(CONTACTS_COLLECTION, {
-        limit: CONTACTS_LIST_LIMIT
+      const rows = await listAllCollection(momai, CONTACTS_COLLECTION, {
+        where: { _phone: pickPhone }
       })
       const map = {}
-      for (const row of Array.isArray(rows) ? rows : []) {
-        if (pickPhone !== null && row._phone !== pickPhone) continue
+      for (const row of rows) {
+        if (!row || row._phone !== pickPhone) continue
         if (typeof row.id === 'string' && row.id.endsWith('@lid')) {
           try {
             await momai.collections.remove(CONTACTS_COLLECTION, row._rowId ?? row.id)
@@ -2213,12 +2245,14 @@ async function loadContacts(momai, { sources = [], phone = null } = {}) {
       }
       if (Object.keys(map).length > 0) return map
     } catch (e) {
-      logHistory(momai, `loadContacts: ${e.message}`)
+      logHistory(momai, `loadContacts: ${formatStorageError(e)}`)
     }
   }
   for (const source of sources) {
     const key = typeof source === 'string' ? source : source.key
-    const sourcePhone = typeof source === 'string' ? null : source.phone || null
+    const sourcePhone =
+      typeof source === 'string' ? pickPhone : String(source.phone || pickPhone)
+    if (!key || sourcePhone !== pickPhone) continue
     let saved = null
     try {
       saved = await momai.storage.get(key)
@@ -2238,16 +2272,18 @@ async function loadContacts(momai, { sources = [], phone = null } = {}) {
               id: jid,
               isGroup: typeof jid === 'string' && jid.endsWith('@g.us'),
               sortKey: defaultContactSortKey(jid, body),
-              _phone: sourcePhone,
-              _key: contactKey(sourcePhone, jid)
+              _phone: pickPhone,
+              _key: contactKey(pickPhone, jid)
             }
           })
         )
-        try {
-          await momai.storage.delete(key)
-        } catch {}
+        if (typeof momai.storage.delete === 'function') {
+          try {
+            await momai.storage.delete(key)
+          } catch {}
+        }
       } catch (e) {
-        logHistory(momai, `loadContacts backfill: ${e.message}`)
+        logHistory(momai, `loadContacts backfill: ${formatStorageError(e)}`)
       }
     }
     return { ...filteredSaved }
@@ -2265,8 +2301,10 @@ async function fetchContactPage(
   { phone = null, groupsOnly = false, limit = 20, offset = 0 } = {}
 ) {
   if (!hasCollections(momai)) return null
+  const pickPhone = typeof phone === 'string' ? phone.trim() : ''
+  if (!pickPhone) return null
   try {
-    const where = { _phone: phone, isGroup: Boolean(groupsOnly) }
+    const where = { _phone: pickPhone, isGroup: Boolean(groupsOnly) }
     const [rows, counted] = await Promise.all([
       momai.collections.list(CONTACTS_COLLECTION, {
         where,
@@ -2301,9 +2339,11 @@ async function fetchContactPage(
  */
 async function searchContacts(momai, { phone = null, query = '', limit = 100 } = {}) {
   if (!hasCollections(momai)) return null
+  const pickPhone = typeof phone === 'string' ? phone.trim() : ''
+  if (!pickPhone) return null
   try {
     const rows = await momai.collections.search(CONTACTS_COLLECTION, query, {
-      where: { _phone: phone },
+      where: { _phone: pickPhone },
       limit
     })
     return (Array.isArray(rows) ? rows : [])
@@ -2329,9 +2369,7 @@ async function searchContacts(momai, { phone = null, query = '', limit = 100 } =
 async function rekeyContacts(momai) {
   if (!hasCollections(momai)) return { removed: 0 }
   try {
-    const rows = await momai.collections.list(CONTACTS_COLLECTION, {
-      limit: CONTACTS_LIST_LIMIT
-    })
+    const rows = await listAllCollection(momai, CONTACTS_COLLECTION)
     let removed = 0
     for (const row of Array.isArray(rows) ? rows : []) {
       if (row && typeof row.id === 'string' && row.id.endsWith('@lid')) {
@@ -2362,6 +2400,9 @@ async function syncContacts(
 ) {
   const empty = { snapshot: snapshot || '{}', stats: { upserted: 0, removed: 0 } }
   if (!hasCollections(momai)) return empty
+  const pickPhone = typeof phone === 'string' ? phone.trim() : ''
+  // Never write an unscoped snapshot: it would be shared across accounts.
+  if (!pickPhone) return empty
   /** @type {Record<string, string>} */
   const current: Record<string, string> = {}
   for (const [jid, contact] of Object.entries(map || {})) {
@@ -2390,8 +2431,8 @@ async function syncContacts(
         id: jid,
         isGroup: typeof jid === 'string' && jid.endsWith('@g.us'),
         sortKey: keyFor(jid, contact),
-        _phone: phone,
-        _key: contactKey(phone, jid)
+        _phone: pickPhone,
+        _key: contactKey(pickPhone, jid)
       })
     } catch {
       stamped[jid] = ''
@@ -2409,19 +2450,19 @@ async function syncContacts(
       upserted = res.upserted
     }
     if (removedKeys.length > 0) {
-      const rows = await momai.collections.list(CONTACTS_COLLECTION, {
-        limit: CONTACTS_LIST_LIMIT
+      const rows = await listAllCollection(momai, CONTACTS_COLLECTION, {
+        where: { _phone: pickPhone }
       })
-      const condemned = new Set(removedKeys.map((jid) => contactKey(phone, jid)))
+      const condemned = new Set(removedKeys.map((jid) => contactKey(pickPhone, jid)))
       for (const row of Array.isArray(rows) ? rows : []) {
-        if (condemned.has(row._key)) {
+        if (row && row._phone === pickPhone && condemned.has(row._key)) {
           await momai.collections.remove(CONTACTS_COLLECTION, row._rowId ?? row.id)
           removed += 1
         }
       }
     }
   } catch (e) {
-    logHistory(momai, `syncContacts: ${e.message}`)
+    logHistory(momai, `syncContacts: ${formatStorageError(e)}`)
     return { snapshot: snapshot || '{}', stats: { upserted: 0, removed: 0 } }
   }
   return { snapshot: JSON.stringify(stamped), stats: { upserted, removed } }
@@ -3227,6 +3268,157 @@ function createRepairBudget({ max = 2, windowMs = 60 * 60 * 1000 } = {}) {
   }
 }
 
+/**
+ * Bounded cache with FIFO eviction for Baileys msg-retry counters. The host
+ * worker is long-lived; an unbounded Map grows forever with each failed retry.
+ */
+function createBoundedMap(maxEntries = 500) {
+  const max = Math.max(1, Number(maxEntries) || 1)
+  const store = new Map()
+  return {
+    get(key) {
+      return store.get(key)
+    },
+    set(key, value) {
+      if (store.has(key)) store.delete(key)
+      store.set(key, value)
+      while (store.size > max) {
+        const oldest = store.keys().next().value
+        if (oldest === undefined) break
+        store.delete(oldest)
+      }
+    },
+    del(key) {
+      store.delete(key)
+    },
+    delete(key) {
+      store.delete(key)
+    },
+    has(key) {
+      return store.has(key)
+    },
+    clear() {
+      store.clear()
+    },
+    get size() {
+      return store.size
+    }
+  }
+}
+
+/** Stores a timestamp in a bounded map, refreshing LRU order and pruning TTL. */
+function setBoundedTimestamp(map, key, nowMs, maxEntries = 500, ttlMs = 0) {
+  if (!(map instanceof Map)) return
+  const max = Math.max(1, Number(maxEntries) || 1)
+  if (map.has(key)) map.delete(key)
+  map.set(key, nowMs)
+  if (ttlMs > 0) {
+    for (const [k, ts] of map) {
+      if (nowMs - Number(ts) > ttlMs) map.delete(k)
+    }
+  }
+  while (map.size > max) {
+    const oldest = map.keys().next().value
+    if (oldest === undefined) break
+    map.delete(oldest)
+  }
+}
+
+/**
+ * Prunes tombstone entries older than the retention window. `record` maps keys
+ * to epoch seconds (legacy tombstone shape); mutates and returns removed count.
+ */
+function pruneTimestampRecord(record, nowSec, retentionSec) {
+  if (!record || typeof record !== 'object') return 0
+  const cutoff = Number(nowSec) - Number(retentionSec)
+  if (!Number.isFinite(cutoff)) return 0
+  let removed = 0
+  for (const key of Object.keys(record)) {
+    const ts = Number(record[key]) || 0
+    if (!ts || ts < cutoff) {
+      delete record[key]
+      removed += 1
+    }
+  }
+  return removed
+}
+
+function _shortHash(value: unknown): string {
+  try {
+    const crypto = require('node:crypto')
+    return crypto.createHash('sha256').update(String(value ?? '')).digest('hex').slice(0, 8)
+  } catch {
+    return 'anon'
+  }
+}
+
+/** Redacts contacts/phone numbers/JIDs before writing logs. */
+function redactIdentifier(value: unknown): string {
+  const raw = String(value ?? '').trim()
+  if (!raw) return '<empty>'
+  return `id:${_shortHash(raw)}`
+}
+
+function redactJidForLog(jid: unknown): string {
+  const raw = String(jid ?? '').trim()
+  if (!raw) return '<empty>'
+  const domain = raw.includes('@') ? raw.split('@').pop() : 'raw'
+  return `id:${_shortHash(raw)}@${domain}`
+}
+
+/** Debug logs are opt-in; production never emits contact/message details. */
+function isDebugLoggingEnabled(): boolean {
+  return process.env.MOMAI_DEBUG === '1'
+}
+
+/** Classifies view-once/ephemeral wrappers without exposing message contents. */
+function classifyMessagePrivacy(rawMsg: any): {
+  isViewOnce: boolean
+  isEphemeral: boolean
+  ephemeralExpiration: number | null
+} {
+  if (!rawMsg || typeof rawMsg !== 'object') {
+    return { isViewOnce: false, isEphemeral: false, ephemeralExpiration: null }
+  }
+  const inner =
+    rawMsg.ephemeralMessage?.message ||
+    rawMsg.viewOnceMessage?.message ||
+    rawMsg.viewOnceMessageV2?.message ||
+    rawMsg.viewOnceMessageV2Extension?.message ||
+    rawMsg.documentWithCaptionMessage?.message ||
+    rawMsg
+  const media = inner?.imageMessage || inner?.videoMessage || inner?.audioMessage || inner?.documentMessage
+  const isViewOnce = Boolean(
+    rawMsg.viewOnceMessage ||
+      rawMsg.viewOnceMessageV2 ||
+      rawMsg.viewOnceMessageV2Extension ||
+      media?.viewOnce === true ||
+      inner?.viewOnce === true ||
+      rawMsg.viewOnce === true
+  )
+  const isEphemeral = Boolean(rawMsg.ephemeralMessage || rawMsg.ephemeral === true || inner?.ephemeral === true)
+  const contextInfo =
+    inner?.extendedTextMessage?.contextInfo ||
+    inner?.imageMessage?.contextInfo ||
+    inner?.videoMessage?.contextInfo ||
+    inner?.audioMessage?.contextInfo ||
+    inner?.documentMessage?.contextInfo ||
+    inner?.contextInfo
+  const rawExpiration = Number(
+    rawMsg.ephemeralMessage?.message?.contextInfo?.expiration ??
+      contextInfo?.expiration ??
+      rawMsg.ephemeralExpiration
+  )
+  const ephemeralExpiration =
+    isEphemeral && Number.isFinite(rawExpiration) && rawExpiration > 0 ? rawExpiration : null
+  return { isViewOnce, isEphemeral, ephemeralExpiration }
+}
+
+/** View-once/ephemeral history must not be persisted to disk/collections. */
+function shouldPersistHistoryEntry(entry: any): boolean {
+  return !(entry && (entry.viewOnce === true || entry.ephemeral === true))
+}
+
 module.exports = {
   withTimeout,
   friendlySendError,
@@ -3239,6 +3431,17 @@ module.exports = {
   buildSessionClearKeys,
   createDecryptFailureTracker,
   createRepairBudget,
+  createBoundedMap,
+  setBoundedTimestamp,
+  pruneTimestampRecord,
+  redactIdentifier,
+  redactJidForLog,
+  isDebugLoggingEnabled,
+  classifyMessagePrivacy,
+  shouldPersistHistoryEntry,
+  listAllCollection,
+  formatStorageError,
+  isNotFoundError,
   CONNECTION_QR_CARD_TYPE,
   buildConnectionQrCardResult,
   buildMessageContent,

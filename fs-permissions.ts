@@ -5,24 +5,34 @@
 
 const fs = require('fs')
 
-function secureWriteFileSync(filePath, data) {
-  // Create with 0600 from the start (instead of write-then-chmod) so there is
-  // no window where the file is world/group-readable on POSIX.
-  fs.writeFileSync(filePath, data, { mode: 0o600 })
+function secureWriteFileSync(path, data) {
+  // Create/open with 0600 from the start so the file is never world-readable
+  // before chmod runs. Existing files still need chmod to tighten their mode.
+  const fd = fs.openSync(path, 'w', 0o600)
   try {
-    fs.chmodSync(filePath, 0o600)
+    fs.writeFileSync(fd, data)
+  } finally {
+    try {
+      fs.closeSync(fd)
+    } catch {}
+  }
+  try {
+    fs.chmodSync(path, 0o600)
   } catch {
-    // Windows doesn't honor Unix perms; rely on ACLs
+    // Windows doesn't honor Unix perms; host ACLs/protected storage cover it.
   }
 }
 
-async function secureWriteFile(filePath, data) {
-  await fs.promises.writeFile(filePath, data, { mode: 0o600 })
+async function secureWriteFile(path, data) {
+  const handle = await fs.promises.open(path, 'w', 0o600)
   try {
-    await fs.promises.chmod(filePath, 0o600)
-  } catch {
-    // Windows doesn't honor Unix perms; rely on ACLs
+    await handle.writeFile(data)
+  } finally {
+    await handle.close()
   }
+  try {
+    await fs.promises.chmod(path, 0o600)
+  } catch {}
 }
 
 module.exports = { secureWriteFileSync, secureWriteFile }

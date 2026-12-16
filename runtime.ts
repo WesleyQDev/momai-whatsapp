@@ -6,6 +6,23 @@
 // runtime and the manifest can never drift (item 10).
 const manifest = require('./manifest.json')
 
+const VALID_EXT_ID = /^[a-z0-9-]+$/
+
+function _storageIdVariants(extId) {
+  const id = String(extId || '').trim()
+  if (!VALID_EXT_ID.test(id)) return []
+  const canonical = id.startsWith('momai-') ? id.slice('momai-'.length) : id
+  const prefixed = `momai-${canonical}`
+  return [...new Set([id, canonical, prefixed].filter((value) => VALID_EXT_ID.test(value)))]
+}
+
+function _isInsideDir(rootDir, candidate) {
+  const path = require('node:path')
+  const root = path.resolve(rootDir)
+  const resolved = path.resolve(candidate)
+  return resolved === root || resolved.startsWith(root + path.sep)
+}
+
 module.exports = {
   tools: manifest.tools,
 
@@ -21,19 +38,44 @@ module.exports = {
   },
 
   hooks: {
-    async onUninstall({ extId }) {
+    async onUninstall({ extId }: { extId?: unknown } = {}) {
+      const rawId = String(extId ?? '').trim()
+      if (!rawId || !VALID_EXT_ID.test(rawId)) {
+        console.error(`[whatsapp] Refusing uninstall cleanup for invalid extension id`)
+        return
+      }
+      const path = require('node:path')
+      const fs = require('node:fs')
+      const variants = _storageIdVariants(rawId)
+      const targets = new Set()
+
+      const envStorage = process.env.MOMAI_EXTENSION_STORAGE_DIR
+      if (envStorage && typeof envStorage === 'string') {
+        const resolvedEnv = path.resolve(envStorage)
+        const baseName = path.basename(resolvedEnv).toLowerCase()
+        if (variants.includes(baseName)) targets.add(resolvedEnv)
+      }
+
       const dataDir = process.env.MOMAI_DATA_DIR || process.env.MOMAI_NODE_CORE_DATA_DIR
       if (dataDir) {
-        const path = require('node:path')
-        const fs = require('node:fs')
-        const storageDir = path.join(dataDir, 'extensions', extId)
-        if (fs.existsSync(storageDir)) {
-          try {
-            fs.rmSync(storageDir, { recursive: true, force: true })
-            console.log(`[whatsapp] Cleaned up storage directory on uninstall: ${storageDir}`)
-          } catch (err) {
-            console.error(`[whatsapp] Failed to clean up storage directory: ${err.message}`)
-          }
+        const extensionsRoot = path.resolve(dataDir, 'extensions')
+        for (const variant of variants) {
+          const candidate = path.resolve(extensionsRoot, variant)
+          if (!_isInsideDir(extensionsRoot, candidate)) continue
+          if (path.dirname(candidate) !== extensionsRoot) continue
+          targets.add(candidate)
+        }
+      }
+
+      for (const storageDir of targets) {
+        if (!fs.existsSync(storageDir)) continue
+        try {
+          fs.rmSync(storageDir, { recursive: true, force: true })
+          console.log(`[whatsapp] Cleaned up storage directory on uninstall: ${storageDir}`)
+        } catch (err) {
+          console.error(
+            `[whatsapp] Failed to clean up storage directory: ${err instanceof Error ? err.message : String(err)}`
+          )
         }
       }
     }

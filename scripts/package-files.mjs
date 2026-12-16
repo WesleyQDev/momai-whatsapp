@@ -23,6 +23,7 @@ export const PACKAGE_FILES = Object.freeze([
   'worker-utils.ts',
   'presence-privacy.ts',
   'baileys-cred-migration.ts',
+  'session-files-auth.ts',
   'fs-permissions.ts',
   'secure-storage-bridge.ts',
   'dist',

@@ -19,17 +19,18 @@ describe('show_connection_qr card contract', () => {
     expect(WORKER_CARD_TYPE).toBe(CONNECTION_QR_CARD_TYPE)
   })
 
-  it('returns a ready card carrying the QR and its expiry', () => {
+  it('never embeds the pairing QR in the tool card (pending card follows live UI events)', () => {
     const now = 1_700_000_000_000
     const result = buildConnectionQrCardResult({ qr: '2@abc', expiresIn: 42.4, now })
 
     expect(result.ok).toBe(true)
-    expect(result.pending).toBeUndefined()
+    expect(result.pending).toBe(true)
     expect(result.structuredResponse).toEqual({
       type: CONNECTION_QR_CARD_TYPE,
-      data: { state: 'ready', qr: '2@abc', expiresIn: 43, generatedAt: now }
+      data: { state: 'pending', generatedAt: now }
     })
-    expect(result.instruction).toMatch(/card is displayed in the chat/i)
+    expect(JSON.stringify(result)).not.toContain('2@abc')
+    expect(result.instruction).toMatch(/card in the chat updates automatically/i)
   })
 
   it('falls back to a pending card while the QR is still being generated', () => {

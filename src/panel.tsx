@@ -616,6 +616,8 @@ type HistoryLine = {
   video?: string
   gif?: string
   isGif?: boolean
+  viewOnce?: boolean
+  ephemeral?: boolean
   reactions?: { text: string; fromMe?: boolean }[]
   quoted?: {
     id?: string
@@ -684,6 +686,8 @@ function normalizeServerLine(m: any): HistoryLine | null {
     video: m.video,
     gif: m.gif,
     isGif: m.isGif,
+    viewOnce: Boolean(m.viewOnce),
+    ephemeral: Boolean(m.ephemeral),
     reactions: Array.isArray(m.reactions) ? m.reactions : undefined,
     quoted: normalizeIncomingQuoted(m.quoted)
   }
@@ -1144,6 +1148,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
           video: data?.video,
           gif: data?.gif,
           isGif: data?.isGif,
+          viewOnce: Boolean(data?.viewOnce),
+          ephemeral: Boolean(data?.ephemeral),
           quoted: normalizeIncomingQuoted(data?.quoted)
         }
       ]
@@ -1188,6 +1194,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
       video: data?.video,
       gif: data?.gif,
       isGif: data?.isGif,
+      viewOnce: Boolean(data?.viewOnce),
+      ephemeral: Boolean(data?.ephemeral),
       quoted: normalizeIncomingQuoted(data?.quoted)
     }
 
@@ -2339,6 +2347,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
           video: event.data?.video,
           gif: event.data?.gif,
           isGif: event.data?.isGif,
+          viewOnce: Boolean(event.data?.viewOnce),
+          ephemeral: Boolean(event.data?.ephemeral),
           quoted: normalizeIncomingQuoted(event.data?.quoted)
         }
 
@@ -2404,6 +2414,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
           video: event.data?.video,
           gif: event.data?.gif,
           isGif: event.data?.isGif,
+          viewOnce: Boolean(event.data?.viewOnce),
+          ephemeral: Boolean(event.data?.ephemeral),
           quoted: normalizeIncomingQuoted(event.data?.quoted)
         }
         setLocalHistory((prev) => appendHistoryLine(prev, outgoingLine))
@@ -3463,6 +3475,16 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                                 <svg className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
                                                   <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
                                                 </svg>
+                                              </span>
+                                            )}
+                                            {line.viewOnce && (
+                                              <span title="Visualização única" aria-label="Visualização única">
+                                                👁️
+                                              </span>
+                                            )}
+                                            {line.ephemeral && (
+                                              <span title="Mensagem temporária" aria-label="Mensagem temporária">
+                                                ⏱️
                                               </span>
                                             )}
                                             <span

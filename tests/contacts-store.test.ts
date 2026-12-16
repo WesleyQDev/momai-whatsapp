@@ -148,6 +148,27 @@ describe('loadContacts', () => {
     const { momai } = stubMomai()
     await expect(loadContacts(momai as any, { sources: [], phone: '111' })).resolves.toEqual({})
   })
+
+  it('fails closed when the phone is unknown', async () => {
+    const { momai, kv, rows } = stubMomai({
+      legacy: { wa_contacts: { [ana.id]: ana } },
+      rows: [{ ...ana, _phone: '111' }]
+    })
+    await expect(loadContacts(momai as any, { sources: ['wa_contacts'], phone: null })).resolves.toEqual({})
+    expect(rows).toHaveLength(1)
+    expect(kv.has('wa_contacts')).toBe(true)
+  })
+
+  it('paginates contacts past the host 500-row list cap', async () => {
+    const rows = Array.from({ length: 530 }, (_, i) => ({
+      id: `55${String(i).padStart(10, '0')}@s.whatsapp.net`,
+      name: `C${i}`,
+      _phone: '111'
+    }))
+    const { momai } = stubMomai({ rows })
+    const map = await loadContacts(momai as any, { sources: [], phone: '111' })
+    expect(Object.keys(map)).toHaveLength(530)
+  })
 })
 
 describe('syncContacts', () => {
@@ -192,6 +213,13 @@ describe('syncContacts', () => {
     await expect(rekeyContacts(momai as any)).resolves.toEqual({ removed: 1 })
     expect(rows).toHaveLength(0)
   })
+
+  it('refuses to persist contacts when the phone is unknown', async () => {
+    const { momai, rows } = stubMomai()
+    const result = await syncContacts(momai as any, { phone: null, map: { [ana.id]: ana } })
+    expect(result.stats).toEqual({ upserted: 0, removed: 0 })
+    expect(rows).toHaveLength(0)
+  })
 })
 
 describe('fetchContactPage', () => {
@@ -206,6 +234,11 @@ describe('fetchContactPage', () => {
     const page = await fetchContactPage(momai as any, { phone: '111', groupsOnly: false, limit: 1, offset: 1 })
     expect(page?.contacts.map((c: any) => c.sortKey)).toEqual(['bia'])
     expect(page?.total).toBe(2)
+  })
+
+  it('returns null without an account phone so memory fallback is used', async () => {
+    const { momai } = stubMomai({ rows: [{ ...ana, _phone: '111', sortKey: 'ana' }] })
+    await expect(fetchContactPage(momai as any, { phone: null })).resolves.toBeNull()
   })
 
   it('returns null without collections so callers use memory', async () => {
@@ -225,6 +258,11 @@ describe('searchContacts', () => {
     })
     const found = await searchContacts(momai as any, { phone: '111', query: 'ana bea' })
     expect(found?.map((c: any) => c.name)).toEqual(['Ana Beatriz'])
+  })
+
+  it('returns null without an account phone so callers use memory', async () => {
+    const { momai } = stubMomai({ rows: [{ ...ana, name: 'Ana', _phone: '111' }] })
+    await expect(searchContacts(momai as any, { phone: null, query: 'ana' })).resolves.toBeNull()
   })
 
   it('returns null without collections so callers use memory', async () => {
