@@ -74,7 +74,7 @@ const {
   migratePlainCredsToEncrypted: _migratePlainCredsToEncrypted,
   decryptCredsForBaileys: _decryptCredsForBaileys,
   reEncryptCredsAfterBaileys: _reEncryptCredsAfterBaileys,
-  vaultAuthDir: _vaultAuthDir,
+  vaultAuthDirDetailed: _vaultAuthDirDetailed,
   restoreAuthVault: _restoreAuthVault
 } = require('./baileys-cred-migration.ts')
 const {
@@ -168,72 +168,120 @@ const {
 } = require('./presence-privacy.ts')
 
 let safeStorageAvailable = true
+// The migration helpers return tri-state results ({ status: 'ok' | 'noop' |
+// 'failed' }). Only a real failure degrades safeStorage; 'noop' ("nothing to
+// encrypt/decrypt") must never disarm encryption. A failed latch uses bounded
+// exponential backoff and is reset on any successful operation.
+let safeStorageRetryAt = 0
+let safeStorageFailureCount = 0
+let safeStorageDegraded = false
+const SAFE_STORAGE_RETRY_BASE_MS = 5000
+const SAFE_STORAGE_RETRY_MAX_MS = 5 * 60 * 1000
 
-// Wrappers that track whether safeStorage is available. If encryption ever fails,
-// we skip it entirely to avoid losing the session on every startup.
-async function migratePlainCredsToEncrypted(baseAuth) {
-  if (!safeStorageAvailable) return false
-  const result = await _migratePlainCredsToEncrypted(baseAuth)
-  if (!result) {
-    // Check if there was a plain file but encryption failed (migration skipped)
-    const fs = require('fs')
-    const path = require('node:path')
-    const plainCreds = path.join(baseAuth, 'creds.json')
-    const encCreds = path.join(baseAuth, 'creds.json.enc')
-    if (fs.existsSync(plainCreds) && !fs.existsSync(encCreds)) {
-      safeStorageAvailable = false
-    }
-  }
-  return result
+function _safeStorageCanAttempt(now = Date.now()) {
+  return safeStorageAvailable || now >= safeStorageRetryAt
 }
 
-async function decryptCredsForBaileys(baseAuth) {
-  if (!safeStorageAvailable) return false
-  const result = await _decryptCredsForBaileys(baseAuth)
-  if (!result) {
-    // Check if there was an enc file but decryption failed
-    const fs = require('fs')
-    const path = require('node:path')
-    const encCreds = path.join(baseAuth, 'creds.json.enc')
-    if (fs.existsSync(encCreds)) {
-      safeStorageAvailable = false
-    }
+function _noteSafeStorageSuccess(context) {
+  if (safeStorageDegraded || !safeStorageAvailable) {
+    momai.log(`[whatsapp] safeStorage recovered during ${context}`)
   }
-  return result
+  safeStorageAvailable = true
+  safeStorageRetryAt = 0
+  safeStorageFailureCount = 0
+  safeStorageDegraded = false
 }
 
-async function reEncryptCredsAfterBaileys(baseAuth) {
-  if (!safeStorageAvailable) return false
-  const result = await _reEncryptCredsAfterBaileys(baseAuth)
-  if (!result) {
-    safeStorageAvailable = false
-  }
-  return result
+function _noteSafeStorageFailure(context, detail) {
+  safeStorageFailureCount += 1
+  const delay = Math.min(
+    SAFE_STORAGE_RETRY_MAX_MS,
+    SAFE_STORAGE_RETRY_BASE_MS * Math.pow(2, safeStorageFailureCount - 1)
+  )
+  safeStorageAvailable = false
+  safeStorageRetryAt = Date.now() + delay
+  safeStorageDegraded = true
+  momai.log(
+    `[whatsapp] WARN: safeStorage degraded during ${context}: ${detail || 'unavailable'}; ` +
+      `credentials stay plain, retrying in ${Math.round(delay / 1000)}s`
+  )
 }
 
-// Auth vault (item 1): all auth files encrypted at rest on clean shutdown and
-// restored on startup. Wrappers keep the safeStorage availability flag honest.
-async function vaultAuthDir(baseAuth, opts = {}) {
-  if (!safeStorageAvailable) return false
+function _migrationStatus(result) {
+  if (result && typeof result === 'object' && typeof result.status === 'string') {
+    return result.status
+  }
+  return result ? 'ok' : 'noop'
+}
+
+async function _runSafeStorageStep(context, operation, onOk?: any) {
+  if (!_safeStorageCanAttempt()) return false
   try {
-    return await _vaultAuthDir(baseAuth, opts)
+    const result = await operation()
+    const status = _migrationStatus(result)
+    if (status === 'failed') {
+      _noteSafeStorageFailure(context, result?.error)
+      return false
+    }
+    if (status === 'ok') {
+      _noteSafeStorageSuccess(context)
+      return onOk ? onOk(result) : true
+    }
+    return false
   } catch (err: any) {
-    momai.log(`[whatsapp] vaultAuthDir failed: ${err?.message || err}`)
+    _noteSafeStorageFailure(context, err?.message || String(err))
     return false
   }
 }
 
+async function migratePlainCredsToEncrypted(baseAuth) {
+  return _runSafeStorageStep('migrate', () => _migratePlainCredsToEncrypted(baseAuth))
+}
+
+async function decryptCredsForBaileys(baseAuth) {
+  return _runSafeStorageStep('decrypt', () => _decryptCredsForBaileys(baseAuth))
+}
+
+async function reEncryptCredsAfterBaileys(baseAuth) {
+  return _runSafeStorageStep('reencrypt', () => _reEncryptCredsAfterBaileys(baseAuth))
+}
+
+// Auth vault (item 1): all auth files encrypted at rest on clean shutdown and
+// restored on startup. Plain files may only be deleted after the socket is
+// closed; while a socket is alive the vault acts as a backup only.
+async function vaultAuthDir(baseAuth, opts: any = {}) {
+  const effectiveOpts: any = { ...opts }
+  if (effectiveOpts.deletePlain && (sock || connected)) {
+    momai.log(
+      '[whatsapp] WARN: vaultAuthDir deletePlain blocked while socket is live; keeping plain files'
+    )
+    effectiveOpts.deletePlain = false
+  }
+  return _runSafeStorageStep('vault', () => _vaultAuthDirDetailed(baseAuth, effectiveOpts))
+}
+
 async function restoreAuthVault(baseAuth) {
-  if (!safeStorageAvailable) {
-    return { restored: 0, encryptedPresent: false, failed: false }
+  if (!_safeStorageCanAttempt()) {
+    return { restored: 0, encryptedPresent: false, failed: false, status: 'noop', skipped: true }
   }
   try {
     const result = await _restoreAuthVault(baseAuth)
-    if (result && result.failed) safeStorageAvailable = false
-    return result || { restored: 0, encryptedPresent: false, failed: false }
+    const status = _migrationStatus(result)
+    if (status === 'failed' || (result && result.failed)) {
+      _noteSafeStorageFailure('restore', result?.error)
+      return result || { restored: 0, encryptedPresent: true, failed: true, status: 'failed' }
+    }
+    if (status === 'ok') _noteSafeStorageSuccess('restore')
+    return result || { restored: 0, encryptedPresent: false, failed: false, status: 'noop' }
   } catch (err: any) {
-    momai.log(`[whatsapp] restoreAuthVault failed: ${err?.message || err}`)
-    return { restored: 0, encryptedPresent: false, failed: true }
+    _noteSafeStorageFailure('restore', err?.message || String(err))
+    return {
+      restored: 0,
+      encryptedPresent: true,
+      failed: true,
+      status: 'failed',
+      error: err?.message || String(err)
+    }
   }
 }
 
@@ -542,6 +590,35 @@ function isPidRunning(pid) {
   }
 }
 
+function _readLockContent(lockFile) {
+  try {
+    return fsSync.readFileSync(lockFile, 'utf-8').trim()
+  } catch (err: any) {
+    if (err && err.code === 'ENOENT') return ''
+    throw err
+  }
+}
+
+function _lockOwnerState(content, myLockToken) {
+  if (!content) return 'stale'
+  if (content === myLockToken) return 'mine'
+  const [pidStr, threadStr] = content.split(':')
+  const existingPid = parseInt(pidStr, 10)
+  if (!Number.isFinite(existingPid) || existingPid <= 0) return 'stale'
+  if (existingPid === process.pid) {
+    const existingThread = threadStr ? parseInt(threadStr, 10) : null
+    let currentThreadId = 0
+    try {
+      const wt = require('node:worker_threads')
+      currentThreadId = wt.threadId || 0
+    } catch { }
+    if (existingThread === null || existingThread === currentThreadId) return 'mine'
+    // Same process, another live worker thread: holds the lock.
+    return 'busy'
+  }
+  return isPidRunning(existingPid) ? 'busy' : 'stale'
+}
+
 async function acquireLock() {
   const authDir = path.join(momai.storage.storageDir, 'baileys-auth')
   const lockFile = path.join(authDir, 'worker.lock')
@@ -556,52 +633,66 @@ async function acquireLock() {
   const myLockToken = currentThreadId ? `${process.pid}:${currentThreadId}` : String(process.pid)
 
   // A worker restart (host hot-reload / health restart) can briefly overlap with
-  // the previous worker still releasing the lock. Retry a few times before giving
-  // up so we don't kill ourselves mid-shutdown and trigger another restart storm.
+  // the previous worker still releasing the lock. Retry before giving up, but
+  // NEVER override a lock held by a live PID. Stale locks (dead PID / corrupt
+  // content) are removed and re-created atomically with O_EXCL ('wx'); if two
+  // contenders race for a stale lock only one can create the new file.
   const MAX_ATTEMPTS = 6
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    let busy = false
-    if (fsSync.existsSync(lockFile)) {
+    try {
+      const fd = fsSync.openSync(lockFile, 'wx', 0o600)
       try {
-        const content = fsSync.readFileSync(lockFile, 'utf-8').trim()
-        if (content && content !== myLockToken) {
-          const [pidStr, threadStr] = content.split(':')
-          const existingPid = parseInt(pidStr, 10)
-          const existingThread = threadStr ? parseInt(threadStr, 10) : null
-          const isSameProcessDifferentThread =
-            existingPid === process.pid &&
-            existingThread !== null &&
-            existingThread !== currentThreadId
-          const isOtherProcessRunning =
-            !isNaN(existingPid) && existingPid !== process.pid && isPidRunning(existingPid)
+        fsSync.writeFileSync(fd, myLockToken, 'utf-8')
+      } finally {
+        fsSync.closeSync(fd)
+      }
+      momai.log(`[whatsapp] Acquired worker lock (${myLockToken})`)
+      return
+    } catch (err: any) {
+      if (!err || err.code !== 'EEXIST') throw err
+    }
 
-          if (isSameProcessDifferentThread || isOtherProcessRunning) {
-            busy = true
-            if (attempt < MAX_ATTEMPTS) {
-              momai.log(
-                `[whatsapp] Another instance is running (${content}); retrying lock (${attempt}/${MAX_ATTEMPTS - 1})...`
-              )
-              await new Promise((r) => setTimeout(r, 1000))
-              continue
-            }
-            momai.log(
-              `[whatsapp] Lock held by ${content} timed out after ${MAX_ATTEMPTS} attempts; overriding stale lock.`
-            )
-            busy = false
-          }
-        }
-      } catch (err: any) {
-        momai.log(`[whatsapp] Error reading lockfile: ${err.message}. Overwriting.`)
+    let content = ''
+    try {
+      content = _readLockContent(lockFile)
+    } catch (err: any) {
+      if (attempt < MAX_ATTEMPTS) {
+        await new Promise((r) => setTimeout(r, 250))
+        continue
+      }
+      throw new Error(`Failed to read worker lock: ${err?.message || err}`)
+    }
+    const owner = _lockOwnerState(content, myLockToken)
+    if (owner === 'mine') {
+      momai.log(`[whatsapp] Worker lock already held by this worker (${myLockToken})`)
+      return
+    }
+    if (owner === 'busy') {
+      if (attempt >= MAX_ATTEMPTS) {
+        throw new Error(`Worker lock held by live instance (${content})`)
+      }
+      momai.log(
+        `[whatsapp] Another instance is running (${content}); retrying lock (${attempt}/${MAX_ATTEMPTS - 1})...`
+      )
+      await new Promise((r) => setTimeout(r, 1000))
+      continue
+    }
+    // Dead PID or corrupt lock: unlink and let the next openSync('wx') race
+    // decide the single winner. If another worker already replaced it, unlink
+    // may remove the new lock? Re-check content before removing.
+    try {
+      const current = _readLockContent(lockFile)
+      if (current === content) {
+        fsSync.unlinkSync(lockFile)
+        momai.log(`[whatsapp] Removed stale worker lock (${content || 'empty'})`)
+      }
+    } catch (err: any) {
+      if (err && err.code !== 'ENOENT') {
+        momai.log(`[whatsapp] Failed to remove stale lock: ${err.message}`)
       }
     }
-    if (!busy) break
   }
-  try {
-    fsSync.writeFileSync(lockFile, myLockToken, 'utf-8')
-    momai.log(`[whatsapp] Acquired worker lock (${myLockToken})`)
-  } catch (err: any) {
-    momai.log(`[whatsapp] Failed to write lockfile: ${err.message}`)
-  }
+  throw new Error('Could not acquire worker lock')
 }
 
 function releaseLock() {
@@ -617,9 +708,7 @@ function releaseLock() {
   try {
     if (fsSync.existsSync(lockFile)) {
       const content = fsSync.readFileSync(lockFile, 'utf-8').trim()
-      const [pidStr] = content.split(':')
-      const pid = parseInt(pidStr, 10)
-      if (pid === process.pid || content === myLockToken) {
+      if (content === myLockToken) {
         fsSync.unlinkSync(lockFile)
         momai.log(`[whatsapp] Released worker lock (${myLockToken})`)
       }
@@ -898,6 +987,14 @@ let sock: any = null
 let preventAutoReconnect = false
 let reconnectTimer = null
 let isConnecting = false
+let connectPromise: Promise<void> | null = null
+// Incremented on every connect attempt and every forced teardown. In-flight
+// connect() calls check it after each await and abort without creating a
+// second socket over the same auth dir.
+let connectionGeneration = 0
+// Serializes destructive QR/pairing lifecycle transitions (close -> wipe ->
+// connect) so concurrent request_qr polls cannot race each other.
+let qrLifecycleChain: Promise<void> = Promise.resolve()
 
 // Reconnect backoff: rapid reconnect loops look abusive to WhatsApp and can get
 // the account temporarily restricted. Delay grows 5s → 60s and resets on open.
@@ -961,6 +1058,83 @@ function _clearReconnectTimer() {
     clearTimeout(reconnectTimer)
     reconnectTimer = null
   }
+}
+
+/**
+ * Detaches worker listeners from a socket, ends it and waits for its 'close'
+ * event before the caller wipes or reopens the shared auth directory. This
+ * guarantees the old socket cannot keep writing credentials while a new
+ * pairing/connect starts.
+ */
+async function _closeSocketAndWait(oldSock, { timeoutMs = 1500 } = {}) {
+  if (!oldSock) return true
+  if (sock === oldSock) sock = null
+  connected = false
+  try {
+    oldSock.ev?.removeAllListeners?.('connection.update')
+    oldSock.ev?.removeAllListeners?.('creds.update')
+    oldSock.ev?.removeAllListeners?.('messages.upsert')
+    oldSock.ev?.removeAllListeners?.('messages.update')
+    oldSock.ev?.removeAllListeners?.('message-receipt.update')
+    oldSock.ev?.removeAllListeners?.('call')
+  } catch { }
+
+  const wsAlreadyClosed = Boolean(
+    oldSock.ws &&
+      (oldSock.ws.isClosed === true ||
+        oldSock.ws.isClosing === true ||
+        oldSock.ws.readyState === 3)
+  )
+  const canObserveClose =
+    !wsAlreadyClosed &&
+    (typeof oldSock.ev?.on === 'function' || typeof oldSock.ws?.once === 'function')
+  let closed = !canObserveClose
+  let waitClose: Promise<void> = Promise.resolve()
+  if (canObserveClose) {
+    waitClose = new Promise<void>((resolve) => {
+      let settled = false
+      let timer: any = null
+      const done = () => {
+        if (settled) return
+        settled = true
+        closed = true
+        if (timer) clearTimeout(timer)
+        try {
+          oldSock.ev?.off?.('connection.update', onUpdate)
+        } catch { }
+        resolve()
+      }
+      const onUpdate = (u: any) => {
+        if (!u || u.connection === 'close') done()
+      }
+      try {
+        oldSock.ev?.on?.('connection.update', onUpdate)
+      } catch { }
+      try {
+        oldSock.ws?.once?.('close', done)
+      } catch { }
+      timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        try {
+          oldSock.ev?.off?.('connection.update', onUpdate)
+        } catch { }
+        resolve()
+      }, timeoutMs)
+      if (timer.unref) timer.unref()
+    })
+  }
+  try {
+    const maybePromise = oldSock.end?.(undefined)
+    if (maybePromise && typeof maybePromise.then === 'function') {
+      await Promise.race([maybePromise.catch(() => { }), waitClose])
+    }
+  } catch { }
+  try {
+    oldSock.ws?.close?.()
+  } catch { }
+  await waitClose
+  return closed
 }
 
 /**
@@ -1138,6 +1312,12 @@ function _resolveQrWaiters(qr) {
   for (const wait of qrWaiters.splice(0)) {
     wait.resolve(qr)
   }
+}
+
+function _enqueueQrLifecycle(task) {
+  const run = qrLifecycleChain.then(task, task)
+  qrLifecycleChain = run.catch(() => { })
+  return run
 }
 
 /**
@@ -2982,30 +3162,39 @@ async function main() {
   }, 15000)
 }
 
-async function connect() {
-  if (isConnecting) return
+function connect() {
+  if (isConnecting) return connectPromise || Promise.resolve()
+  const gen = ++connectionGeneration
   isConnecting = true
   _clearReconnectTimer()
+  const promise = _connectWithGeneration(gen)
+  connectPromise = promise
+  promise
+    .catch(() => { })
+    .finally(() => {
+      if (connectPromise === promise) connectPromise = null
+    })
+  return promise
+}
+
+async function _connectWithGeneration(gen) {
+  const isStale = () => gen !== connectionGeneration
+  let mySock: any = null
   loadBaileys()
 
   try {
     if (sock) {
       try {
-        sock.ev.removeAllListeners('connection.update')
-        sock.ev.removeAllListeners('creds.update')
-        sock.ev.removeAllListeners('messages.upsert')
-        sock.end(undefined)
-      } catch (e) {
-        momai.log(`Error closing old socket: ${e.message}`)
+        await _closeSocketAndWait(sock)
+      } catch (e: any) {
+        momai.log(`Error closing old socket: ${e?.message || e}`)
       }
-      try {
-        sock.ws?.close()
-      } catch { }
-      sock = null
     }
+    if (isStale()) return
 
     receivedJids.clear()
     const version = await getBaileysVersion()
+    if (isStale()) return
     const authDir = path.join(momai.storage.storageDir, 'baileys-auth')
     const hasCreds = _hasSavedSession()
     momai.log(`connect: savedSession=${hasCreds}`)
@@ -3013,6 +3202,7 @@ async function connect() {
     // migrate any legacy plain creds.json to creds.json.enc on first run.
     // Trade-off: plain creds.json lives on disk while Baileys is running.
     const restoredAuth = await restoreAuthVault(authDir)
+    if (isStale()) return
     if (restoredAuth.restored > 0) {
       momai.log(`connect: restored ${restoredAuth.restored} auth file(s) from encrypted vault`)
     }
@@ -3020,15 +3210,18 @@ async function connect() {
       momai.log('[whatsapp] WARN: auth vault could not be decrypted (safeStorage unavailable?)')
     }
     await migratePlainCredsToEncrypted(authDir)
+    if (isStale()) return
     const decrypted = await decryptCredsForBaileys(authDir)
+    if (isStale()) return
     // Guard against silent auth loss: if creds.json.enc (or the auth vault)
     // exists but the decrypt call failed (e.g. OS keychain locked, safeStorage
     // flipped unavailable), do NOT let useMultiFileAuthState create a fresh
     // creds.json — that would overwrite the encrypted session on the
-    // next re-encrypt and silently log the user out. Surface the error
-    // and exit so the host can prompt the user to re-pair.
+    // next re-encrypt and silently log the user out. Abort connect() and tell
+    // the host the session needs re-pairing.
     const encCredsPath = path.join(authDir, 'creds.json.enc')
     const plainCredsPath = path.join(authDir, 'creds.json')
+    const vaultPath = path.join(authDir, 'auth-vault.enc')
     const encCredsExists = await fs.access(encCredsPath).then(
       () => true,
       () => false
@@ -3037,14 +3230,35 @@ async function connect() {
       () => true,
       () => false
     )
-    if ((encCredsExists || restoredAuth.encryptedPresent) && !plainCredsExists && !decrypted) {
+    const vaultExists = await fs.access(vaultPath).then(
+      () => true,
+      () => false
+    )
+    if (
+      (encCredsExists || vaultExists || restoredAuth.encryptedPresent || restoredAuth.failed) &&
+      !plainCredsExists &&
+      !decrypted
+    ) {
       momai.log(
-        '[whatsapp] WARN: creds.json.enc could not be decrypted ' +
-        '(safeStorage unavailable?). Keeping encrypted creds; Baileys will ' +
-        'request a new QR if it cannot use them.'
+        '[whatsapp] ERROR: encrypted credentials could not be decrypted ' +
+          '(safeStorage unavailable or ciphertext invalid). Aborting connect; ' +
+          'keeping encrypted files intact and waiting for user re-pairing.'
       )
+      isConnecting = false
+      preventAutoReconnect = true
+      momai.sendEvent('authenticated', {
+        status: 'logged_out',
+        reason: 'credentials_decrypt_failed'
+      })
+      momai.sendEvent('connection_status', {
+        status: 'disconnected',
+        error: 'credentials_decrypt_failed'
+      })
+      return
     }
+    if (isStale()) return
     const { state, saveCreds } = await useMultiFileAuthState(authDir)
+    if (isStale()) return
 
     // Setup logger with pino or fallback, redirecting warning/error events to momai.log
     let logger
@@ -3220,6 +3434,7 @@ async function connect() {
         return undefined
       }
     })
+    mySock = sock
 
     sock.ev.on('creds.update', () => {
       saveCreds()
@@ -3254,6 +3469,7 @@ async function connect() {
     })
 
     sock.ev.on('connection.update', async (update) => {
+      if (sock !== mySock || isStale()) return
       const { qr, connection, lastDisconnect } = update
       momai.log(`conn: qr=${!!qr} ${connection}`)
 
@@ -3409,6 +3625,9 @@ async function connect() {
         }
         const statusCode = lastDisconnect?.error?.output?.statusCode
         const hasSavedSession = _hasSavedSession()
+        // The socket is closed now: clear the reference so the next connect()
+        // does not wait on a dead socket and stale events are ignored.
+        sock = null
         // Only persist encrypted creds backup when a paired session exists;
         // otherwise an abandoned QR attempt would leave creds.json.enc on disk
         // and trigger auto-connect on the next boot.
@@ -3779,9 +3998,10 @@ async function connect() {
     sock.ev.on('messages.update', handleMessagesUpdate)
     sock.ev.on('message-receipt.update', handleMessageReceiptUpdate)
     sock.ev.on('call', handleIncomingCalls)
-  } catch (err) {
+  } catch (err: any) {
+    if (isStale()) return
     isConnecting = false
-    momai.log(`Connection error: ${err.message}`)
+    momai.log(`Connection error: ${err?.message || err}`)
     _clearReconnectTimer()
     const delay = nextReconnectDelay()
     reconnectTimer = setTimeout(connect, delay)
@@ -5452,14 +5672,13 @@ async function shutdownWorker(reason) {
   } catch { }
   _clearReconnectTimer()
   preventAutoReconnect = true
+  connectionGeneration += 1
+  isConnecting = false
+  connectPromise = null
   if (sock) {
     try {
-      sock.end(undefined)
+      await _closeSocketAndWait(sock)
     } catch { }
-    try {
-      sock.ws?.close()
-    } catch { }
-    sock = null
   }
   try {
     const authDir = path.join(momai.storage.storageDir, 'baileys-auth')
@@ -5467,7 +5686,10 @@ async function shutdownWorker(reason) {
     // Clean shutdown: backup auth files into the vault. In dev mode (pnpm run dev,
     // server reload, hot reload), never delete working plain files so Baileys
     // preserves its cryptographic Signal ratchets and never gets stuck in "Aguardando mensagem".
-    const isDev = process.env.MOMAI_IS_DEV === '1' || process.env.NODE_ENV !== 'production'
+    // Production without MOMAI_IS_DEV=1 must delete plain files: otherwise a
+    // production environment without NODE_ENV=production would keep creds/Signal
+    // keys in plain text after shutdown.
+    const isDev = process.env.MOMAI_IS_DEV === '1'
     await vaultAuthDir(authDir, { deletePlain: !isDev }).catch((err) =>
       momai.log(`[whatsapp:worker] Auth vault failed: ${err.message}`)
     )
@@ -6325,33 +6547,59 @@ process.on('message', async (msg) => {
             result = { ok: true, pending: true, hasCredentials: false }
             break
           }
-          const fsSync = require('fs')
           const authDir = path.join(momai.storage.storageDir, 'baileys-auth')
-          if (forcePairing) {
-            momai.log('request_qr: force pairing — clearing saved session')
-            try {
-              if (fsSync.existsSync(authDir)) {
-                fsSync.rmSync(authDir, { recursive: true, force: true })
+          await _enqueueQrLifecycle(async () => {
+            if (forcePairing) {
+              momai.log('request_qr: force pairing — clearing saved session')
+              // Cancel/wait any in-flight connect BEFORE touching the auth dir,
+              // so it cannot create a second socket or write creds after wipe.
+              const inFlight = connectPromise
+              connectionGeneration += 1
+              connectPromise = null
+              isConnecting = true
+              preventAutoReconnect = true
+              _clearReconnectTimer()
+              if (sock) {
+                try {
+                  await _closeSocketAndWait(sock)
+                } catch (err: any) {
+                  momai.log(`force-pairing socket close failed: ${err?.message || err}`)
+                }
               }
-            } catch (err) {
-              momai.log(`force-pairing wipe failed: ${err.message}`)
+              if (inFlight) {
+                try {
+                  await inFlight
+                } catch { }
+              }
+              try {
+                const fsSync = require('fs')
+                if (fsSync.existsSync(authDir)) {
+                  fsSync.rmSync(authDir, { recursive: true, force: true })
+                }
+              } catch (err: any) {
+                momai.log(`force-pairing wipe failed: ${err?.message || err}`)
+              }
+              lastQr = null
+              lastQrAt = 0
+              _resolveQrWaiters(null)
+              preventAutoReconnect = false
+              isConnecting = false
+              resetReconnectBackoff()
+              connect().catch((err) => momai.log(`request_qr connect failed: ${err.message}`))
+            } else {
+              if (isConnecting || connected) return
+              momai.log('request_qr: triggering connect (no wipe; loggedOut handler manages cleanup)')
+              _clearReconnectTimer()
+              if (sock) {
+                try {
+                  await _closeSocketAndWait(sock)
+                } catch { }
+              }
+              preventAutoReconnect = false
+              resetReconnectBackoff()
+              connect().catch((err) => momai.log(`request_qr connect failed: ${err.message}`))
             }
-            lastQr = null
-            lastQrAt = 0
-          } else {
-            momai.log('request_qr: triggering connect (no wipe; loggedOut handler manages cleanup)')
-          }
-          _clearReconnectTimer()
-          if (sock) {
-            try {
-              sock.end(undefined)
-            } catch { }
-            sock = null
-          }
-          preventAutoReconnect = false
-          isConnecting = false
-          resetReconnectBackoff()
-          connect().catch((err) => momai.log(`request_qr connect failed: ${err.message}`))
+          })
           result = { ok: true, pending: true, hasCredentials: false }
           break
         }
@@ -7160,22 +7408,25 @@ process.on('message', async (msg) => {
         case 'disconnect':
         case 'logout': {
           preventAutoReconnect = true
+          connectionGeneration += 1
+          isConnecting = false
+          connectPromise = null
           connected = false
           lastQr = null
           lastQrAt = 0
           momai.log('WhatsApp disconnect requested')
           if (sock) {
+            const oldSock = sock
             try {
-              await sock.logout()
-            } catch (e) {
-              momai.log(`disconnect logout: ${e.message}`)
+              await oldSock.logout?.()
+            } catch (e: any) {
+              momai.log(`disconnect logout: ${e?.message || e}`)
             }
             try {
-              sock.end(undefined)
-            } catch (e) {
-              momai.log(`disconnect end: ${e.message}`)
+              await _closeSocketAndWait(oldSock)
+            } catch (e: any) {
+              momai.log(`disconnect end: ${e?.message || e}`)
             }
-            sock = null
           }
           // Clear session files from disk so Baileys generates a clean QR
           try {
@@ -7184,8 +7435,8 @@ process.on('message', async (msg) => {
             if (fsSync.existsSync(authDir)) {
               fsSync.rmSync(authDir, { recursive: true, force: true })
             }
-          } catch (err) {
-            momai.log(`disconnect session wipe failed: ${err.message}`)
+          } catch (err: any) {
+            momai.log(`disconnect session wipe failed: ${err?.message || err}`)
           }
           // Reset internal session state (contacts, history, socket refs)
           _resetSessionState()
