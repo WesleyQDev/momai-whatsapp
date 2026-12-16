@@ -6,6 +6,7 @@ Verbinden Sie WhatsApp mit MomAI, um Unterhaltungen zu verfolgen und zu antworte
 
 - Alle Kontakte und Gruppen standardmäßig überwachen und ignorieren, wen Sie nicht verfolgen möchten.
 - Nachrichten und Antworten per Sprache oder Text senden.
+- Über die Schaltfläche mit den Funken deine Nachricht mit KI korrigieren oder umschreiben und die Änderungen vor dem Übernehmen prüfen.
 - Fotos und Screenshots vom Computer senden. Beim ersten Mal in einem Ordner fragt MomAI nach Ihrer Bestätigung.
 - Kontakten Spitznamen wie Mama, Schatz oder Chef geben.
 - Eine Zusammenfassung langer Sprachnachrichten und Texte anfordern.

@@ -6,6 +6,7 @@ Collega WhatsApp a MomAI per seguire le conversazioni e rispondere senza prender
 
 - Monitorare tutti i contatti e i gruppi per impostazione predefinita e ignorare chi non vuoi seguire.
 - Inviare messaggi e risposte con la voce o con il testo.
+- Usare il pulsante con le stelline per correggere o riscrivere il messaggio con IA e vedere le modifiche prima di applicarle.
 - Mandare foto e screenshot che sono sul computer. La prima volta in ogni cartella, MomAI chiede la tua conferma.
 - Dare soprannomi ai contatti, come Mamma, Amore o Capo.
 - Chiedere un riepilogo di audio e testi lunghi.

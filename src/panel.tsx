@@ -39,6 +39,8 @@ import { useI18n } from './hooks/useI18n'
 import { getChatBubbleClasses, getChatBubbleStyle, getChatBubbleTimeClasses } from './utils/chatBubble'
 import { renderTextWithLinks } from './utils/linkify'
 import { useReplySuggestions } from './hooks/useReplySuggestions'
+import { useMessageAi } from './hooks/useMessageAi'
+import { MessageAiPanel, SparklesGlyph } from './components/MessageAiPanel'
 import { usePresence, useGroupPresence } from './hooks/usePresence'
 import { writePendingShare } from './services/share-intent'
 import { api, COMMAND_PATH, EXTENSION_ID, fetchCommand } from './services/api'
@@ -1044,6 +1046,19 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
     fallback: fallbackQuickReplies
   })
 
+  const aiAssist = useMessageAi({
+    resetKey: `${contactJid}|${activeRecipient.jid}`,
+    draft: customText,
+    contactName: activeRecipient.name || senderName || contact,
+    isGroup,
+    history: conversationHistory,
+    language: locale
+  })
+
+  useEffect(() => {
+    if (sending) aiAssist.closePanel()
+  }, [sending, aiAssist.closePanel])
+
   const [inputContextMenu, setInputContextMenu] = useState<{ x: number; y: number } | null>(null)
   const [messageContextMenu, setMessageContextMenu] = useState<{
     x: number
@@ -1238,14 +1253,17 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   )
 
   const [toastMessage, setToastMessage] = useState<string | null>(null)
+  const [toastAction, setToastAction] = useState<{ label: string; onClick: () => void } | null>(null)
   const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const showToast = useCallback((msg: string) => {
+  const showToast = useCallback((msg: string, action?: { label: string; onClick: () => void }) => {
     setToastMessage(msg)
+    setToastAction(action ?? null)
     if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current)
     toastTimeoutRef.current = setTimeout(() => {
       setToastMessage(null)
+      setToastAction(null)
       toastTimeoutRef.current = null
-    }, 2200)
+    }, action ? 5000 : 2200)
   }, [])
 
   const copyFailedToast = useMemo(() => {
@@ -2705,6 +2723,27 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
     [sending, sendReply, beginUserSend]
   )
 
+  const handleAiApply = useCallback(() => {
+    const applied = aiAssist.apply()
+    if (!applied) return
+    setCustomText(applied.next)
+    if (sendError) setSendError('')
+    showToast(t('panel.ai_applied'), {
+      label: t('panel.ai_undo'),
+      onClick: () => {
+        setCustomText(applied.previous)
+        setTimeout(() => inputRef.current?.focus(), 0)
+      }
+    })
+    setTimeout(() => {
+      const input = inputRef.current
+      if (!input) return
+      input.focus()
+      input.selectionStart = input.value.length
+      input.selectionEnd = input.value.length
+    }, 0)
+  }, [aiAssist.apply, t, sendError, showToast])
+
   if (!data || data?.status === 'disconnected' || data?.qr) return null
 
   const isSelectedMember = Boolean(!activeRecipient.isGroup && activeRecipient.fromGroupJid)
@@ -2783,6 +2822,25 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                 <polyline points="20 6 9 17 4 12" />
               </svg>
               <span>{toastMessage}</span>
+              {toastAction && (
+                <>
+                  <span className="w-px h-3 bg-border" />
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      const action = toastAction
+                      setToastMessage(null)
+                      setToastAction(null)
+                      if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current)
+                      action.onClick()
+                    }}
+                    className="text-accent hover:underline font-semibold cursor-pointer"
+                  >
+                    {toastAction.label}
+                  </button>
+                </>
+              )}
             </div>
           )}
 
@@ -3685,7 +3743,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                   </div>
                 ) : (
                   <div
-                    className={`flex shrink-0 items-center gap-2 px-3 py-2 rounded-lg bg-input border transition-all mt-2 ${isDraggingOver
+                    className={`shrink-0 mt-2 flex flex-col min-h-0 rounded-lg bg-input border transition-all overflow-hidden ${isDraggingOver
                         ? 'border-accent ring-2 ring-accent/30 bg-accent/10'
                         : 'border-border focus-within:border-accent/40'
                       } ${sending ? 'cursor-default' : 'cursor-text'}`}
@@ -3714,6 +3772,22 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                       inputRef.current?.focus()
                     }}
                   >
+                    <MessageAiPanel
+                      open={aiAssist.open}
+                      loading={aiAssist.loading}
+                      result={aiAssist.result}
+                      error={aiAssist.error}
+                      instruction={aiAssist.instruction}
+                      draft={customText}
+                      t={t}
+                      onInstructionChange={aiAssist.setInstruction}
+                      onAction={aiAssist.runAction}
+                      onCustomInstruction={aiAssist.runInstruction}
+                      onRetry={aiAssist.retry}
+                      onApply={handleAiApply}
+                      onCancel={aiAssist.closePanel}
+                    />
+                    <div className="flex shrink-0 items-center gap-2 px-3 py-2">
                     <button
                       type="button"
                       onMouseDown={(e) => e.stopPropagation()}
@@ -3813,6 +3887,24 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                     />
                     <button
                       type="button"
+                      data-ai-assist-toggle="true"
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={() => {
+                        if (showMediaPicker) setShowMediaPicker(false)
+                        if (aiAssist.open) aiAssist.closePanel()
+                        else aiAssist.openPanel()
+                      }}
+                      disabled={sending}
+                      title={t('panel.ai_assist_hint')}
+                      aria-label={t('panel.ai_assist_hint')}
+                      aria-expanded={aiAssist.open}
+                      className={`p-1 rounded-md transition-colors shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-default hover:bg-card ${aiAssist.open ? 'text-accent' : 'text-text-muted hover:text-text'
+                        }`}
+                    >
+                      <SparklesGlyph className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
                       onMouseDown={(e) => e.stopPropagation()}
                       onClick={() => {
                         const hasAttachments = pastedImages.length > 0 || attachedDocuments.length > 0
@@ -3828,10 +3920,11 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                     >
                       <PaperAirplaneIcon className="w-4 h-4" />
                     </button>
+                    </div>
                   </div>
                 )}
 
-                {suggestionsLoading && payloadQuickReplies.length === 0 && !isHistoryOverlay && !showMediaPicker && (!isAdminsOnly || !activeRecipient.isGroup) && (
+                {!aiAssist.open && suggestionsLoading && resolvedQuickReplies.length === 0 && !isHistoryOverlay && !showMediaPicker && (!isAdminsOnly || !activeRecipient.isGroup) && (
                   <div className="flex shrink-0 flex-col gap-1.5 mt-2">
                     {[0, 1].map((i) => (
                       <div
@@ -3842,7 +3935,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                   </div>
                 )}
 
-                {resolvedQuickReplies.length > 0 && !showMediaPicker && (!isAdminsOnly || !activeRecipient.isGroup) && (
+                {!aiAssist.open && resolvedQuickReplies.length > 0 && !showMediaPicker && (!isAdminsOnly || !activeRecipient.isGroup) && (
                   <div className="flex shrink-0 flex-col gap-1.5 mt-2">
                     {resolvedQuickReplies.slice(0, 2).map((reply: string, i: number) => (
                       <button

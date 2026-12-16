@@ -195,6 +195,31 @@ describe('generateReplySuggestions', () => {
     expect(REPLY_SUGGESTION_MAX_TOKENS).toBeGreaterThanOrEqual(1024)
   })
 
+  it('does not spend a second timeout window after an aborted request', async () => {
+    const complete = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+    const result = await generateReplySuggestions(
+      { has: (method: string) => method === 'llm.complete', complete },
+      ctx,
+      { fallback: ['neutro'] }
+    )
+    expect(result).toEqual(['neutro'])
+    expect(complete).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks the model for exactly two suggestions without explanations', async () => {
+    const complete = vi.fn().mockResolvedValue({ text: '{"suggestions":["a","b"]}' })
+    await generateReplySuggestions(
+      { has: (method: string) => method === 'llm.complete', complete },
+      ctx,
+      { fallback: ['neutro'] }
+    )
+    const system = complete.mock.calls[0][0].system as string
+    expect(system).toContain('exatamente 2 sugestões')
+    expect(system).toContain('Não explique')
+  })
+
   it('raises the token budget on the retry attempt', async () => {
     const complete = vi
       .fn()

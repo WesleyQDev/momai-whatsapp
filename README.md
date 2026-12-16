@@ -6,6 +6,7 @@ Connect WhatsApp to MomAI to follow conversations and reply without picking up y
 
 - Monitor all contacts and groups by default, and ignore specific ones you don't want followed.
 - Send messages and replies by voice or text.
+- Use the sparkles button to fix or rewrite your message with AI and preview the changes before applying.
 - Send photos and screenshots from your computer. The first time you use a folder, MomAI asks for confirmation.
 - Give contacts nicknames such as Mom, Love, or Boss.
 - Ask for a summary of long audio messages and texts.

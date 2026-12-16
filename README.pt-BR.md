@@ -6,6 +6,7 @@ Conecte o WhatsApp ao MomAI para acompanhar conversas e responder sem pegar o ce
 
 - Monitorar todos os contatos e grupos por padrão e ignorar quem você não quer acompanhar.
 - Enviar mensagens e respostas por voz ou texto.
+- Usar o botão de estrelinhas para corrigir ou reescrever sua mensagem com IA e ver as mudanças antes de aplicar.
 - Mandar fotos e prints que estão no computador. Na primeira vez em cada pasta, a MomAI pede sua confirmação.
 - Dar apelidos aos contatos, como Mãe, Amor ou Chefe.
 - Pedir um resumo de áudios e textos longos.

@@ -15,6 +15,7 @@ export interface ReplySuggestionLlm {
     temperature?: number
     maxTokens?: number
     timeoutMs?: number
+    signal?: AbortSignal
   }) => Promise<{ data: T }>
   complete?: (opts: {
     system?: string
@@ -22,6 +23,7 @@ export interface ReplySuggestionLlm {
     temperature?: number
     maxTokens?: number
     timeoutMs?: number
+    signal?: AbortSignal
   }) => Promise<{ text: string; json?: unknown }>
 }
 
@@ -117,13 +119,14 @@ export function buildReplySuggestionPrompt(ctx: ReplySuggestionContext): {
   const system = [
     'Você sugere respostas curtas de WhatsApp para o usuário enviar.',
     `Responda no idioma "${language}".`,
-    'Gere de 2 a 3 sugestões curtas, cada uma com no máximo 80 caracteres.',
-    'Inclua variedade: uma pergunta, uma confirmação e uma ação objetiva.',
+    'Gere exatamente 2 sugestões curtas e diferentes entre si, cada uma com no máximo 80 caracteres.',
+    'Uma sugestão deve ser direta e objetiva; a outra pode confirmar, perguntar ou propor um próximo passo.',
     'Use o contexto da conversa e não invente fatos nem preços.',
     "Nunca use rótulos como 'Contato' ou 'Participante' como nome de pessoa; se não souber o nome, não se dirija pelo nome.",
     ctx.isGroup
       ? 'É um grupo: considere quem enviou a última mensagem ao sugerir a resposta.'
       : '',
+    'Não explique as sugestões.',
     'Responda APENAS com JSON no formato {"suggestions": ["...", "..."]}.'
   ]
     .filter(Boolean)
@@ -295,9 +298,18 @@ async function requestSuggestions(
   llm: ReplySuggestionLlm,
   system: string,
   user: string,
-  maxTokens: number
+  maxTokens: number,
+  signal?: AbortSignal
 ): Promise<string[]> {
-  const opts = { system, user, temperature: 0.5, maxTokens, timeoutMs: 15000, format: 'json' }
+  const opts = {
+    system,
+    user,
+    temperature: 0.5,
+    maxTokens,
+    timeoutMs: 15000,
+    format: 'json',
+    signal
+  }
   // `complete` returns the raw text, so we can parse it tolerantly even when
   // the model does not produce strict JSON. The host also pre-parses it into
   // `json`; use that first so a valid answer never costs a second request.
@@ -352,10 +364,20 @@ async function requestSuggestionsViaApi(
   return parseSuggestionsText(text)
 }
 
+function isTimeoutOrAbort(err: unknown): boolean {
+  const name = (err as { name?: string } | null)?.name
+  return name === 'AbortError' || name === 'TimeoutError'
+}
+
 export async function generateReplySuggestions(
   llm: ReplySuggestionLlm | null | undefined,
   ctx: ReplySuggestionContext,
-  options: { cache?: ReplySuggestionCache; fallback?: string[]; api?: ReplySuggestionApi } = {}
+  options: {
+    cache?: ReplySuggestionCache
+    fallback?: string[]
+    api?: ReplySuggestionApi
+    signal?: AbortSignal
+  } = {}
 ): Promise<string[]> {
   const fallback = (options.fallback || []).filter(
     (suggestion) => typeof suggestion === 'string' && suggestion.trim()
@@ -384,7 +406,7 @@ export async function generateReplySuggestions(
       attempt === 1 ? REPLY_SUGGESTION_MAX_TOKENS : REPLY_SUGGESTION_RETRY_MAX_TOKENS
     try {
       let suggestions = canJson || canText
-        ? await requestSuggestions(llm!, system, user, maxTokens)
+        ? await requestSuggestions(llm!, system, user, maxTokens, options.signal)
         : []
       if (suggestions.length === 0 && canApi) {
         suggestions = await requestSuggestionsViaApi(options.api!, system, user, maxTokens)
@@ -395,12 +417,18 @@ export async function generateReplySuggestions(
       }
     } catch (err) {
       lastError = err
+      // A timeout already spent the full request budget; another attempt would
+      // double the wait for zero new information.
+      if (isTimeoutOrAbort(err)) break
     }
+    if (options.signal?.aborted) break
     if (attempt < MAX_ATTEMPTS) await delay(RETRY_DELAY_MS)
   }
-  console.warn(
-    '[replySuggestions] falling back:',
-    lastError ? (lastError as Error)?.message || lastError : 'model returned no usable suggestions'
-  )
+  if (!options.signal?.aborted && !isTimeoutOrAbort(lastError)) {
+    console.warn(
+      '[replySuggestions] falling back:',
+      lastError ? (lastError as Error)?.message || lastError : 'model returned no usable suggestions'
+    )
+  }
   return fallback
 }
