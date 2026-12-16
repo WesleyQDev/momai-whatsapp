@@ -161,7 +161,7 @@ describe('bloco de citação no overlay (padrão WhatsApp Web)', () => {
     expect(quoteHeader!.textContent).toBe('Você')
     // Nome próprio em rosa (WhatsApp Web) e barra lateral vermelha
     expect((quoteHeader as HTMLElement).style.color).toBe('#ff5b8f')
-    const quoteBox = quoteHeader!.closest('div.rounded-md') as HTMLElement | null
+    const quoteBox = quoteHeader!.closest('.rounded-md') as HTMLElement | null
     expect(quoteBox).not.toBeNull()
     expect(quoteBox!.style.borderLeft).toContain('4px solid')
     expect(quoteBox!.style.borderLeft).toContain('ff5b8f')
@@ -300,7 +300,7 @@ describe('bloco de citação no overlay (padrão WhatsApp Web)', () => {
       container.querySelectorAll('p.text-\\[11px\\].font-bold')
     ).find((el) => el.textContent === 'Paisão')
     expect(notifHeader).toBeDefined()
-    const notifBox = notifHeader!.closest('div.rounded-md') as HTMLElement | null
+    const notifBox = notifHeader!.closest('.rounded-md') as HTMLElement | null
     expect(notifBox).not.toBeNull()
     expect(notifBox!.style.borderLeft).toContain('4px solid')
     expect(notifBox!.style.backgroundColor).not.toBe('')
@@ -447,7 +447,7 @@ describe('bloco de citação no overlay (padrão WhatsApp Web)', () => {
     // Não deve renderizar <img> quebrada sem caminho válido
     const quoteEl = container.querySelector('#msg-5000')
     expect(quoteEl).not.toBeNull()
-    const imgInQuote = quoteEl!.querySelector('div.rounded-md img')
+    const imgInQuote = quoteEl!.querySelector('.rounded-md img')
     expect(imgInQuote).toBeNull()
   })
 
@@ -471,7 +471,7 @@ describe('bloco de citação no overlay (padrão WhatsApp Web)', () => {
 
     const quoteEl = container.querySelector('#msg-6000')
     expect(quoteEl).not.toBeNull()
-    const imgInQuote = quoteEl!.querySelector('div.rounded-md img') as HTMLImageElement | null
+    const imgInQuote = quoteEl!.querySelector('.rounded-md img') as HTMLImageElement | null
     expect(imgInQuote).not.toBeNull()
     expect(imgInQuote!.src).toContain('preview.jpg')
   })

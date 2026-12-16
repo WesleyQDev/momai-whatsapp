@@ -104,7 +104,7 @@ describe('Live message status updates in overlay', () => {
     // Initially status 3: delivered (double check grey)
     let statusSpan = container.querySelector('span[title="Entregue"]')
     expect(statusSpan).not.toBeNull()
-    expect(statusSpan?.className).not.toContain('text-[#53bdeb]')
+    expect(statusSpan?.className).not.toContain('text-info')
 
     // Recipient reads the message -> Baileys emits message_status with status 4
     await act(async () => {
@@ -122,7 +122,7 @@ describe('Live message status updates in overlay', () => {
     // Now status 4: read (double check blue)
     statusSpan = container.querySelector('span[title="Lida"]')
     expect(statusSpan).not.toBeNull()
-    expect(statusSpan?.className).toContain('text-[#53bdeb]')
+    expect(statusSpan?.className).toContain('text-info')
     const polylines = statusSpan!.querySelectorAll('polyline')
     expect(polylines.length).toBe(2)
   })
@@ -172,7 +172,7 @@ describe('Live message status updates in overlay', () => {
     // Must still remain Lida (blue)
     statusSpan = container.querySelector('span[title="Lida"]')
     expect(statusSpan).not.toBeNull()
-    expect(statusSpan?.className).toContain('text-[#53bdeb]')
+    expect(statusSpan?.className).toContain('text-info')
   })
 
   it('preserves read status (status 4) even when HTTP sendReply resolves afterwards with status 2', async () => {
@@ -259,7 +259,7 @@ describe('Live message status updates in overlay', () => {
 
     statusSpan = container.querySelector('span[title="Lida"]')
     expect(statusSpan).not.toBeNull()
-    expect(statusSpan?.className).toContain('text-[#53bdeb]')
+    expect(statusSpan?.className).toContain('text-info')
 
     // 4. HTTP sendReply finally resolves now with id: MSG-LIVE-1
     await act(async () => {
@@ -275,6 +275,6 @@ describe('Live message status updates in overlay', () => {
     // 5. Must NOT be downgraded to status 2 (Enviada) — must stay status 4 (Lida)!
     statusSpan = container.querySelector('span[title="Lida"]')
     expect(statusSpan).not.toBeNull()
-    expect(statusSpan?.className).toContain('text-[#53bdeb]')
+    expect(statusSpan?.className).toContain('text-info')
   })
 })
