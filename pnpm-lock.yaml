@@ -184,6 +184,8 @@ settings:
 overrides:
   axios: 1.20.0
   follow-redirects: 1.16.2
+  libsignal: https://codeload.github.com/WhiskeySockets/libsignal-node/tar.gz/bcea72df9ec34d9d9140ab30619cf479c7c144c7
+  '@whiskeysockets/eslint-config': https://codeload.github.com/whiskeysockets/eslint-config/tar.gz/299e8389baf62f9aa3034de18ff0d62cc0a5e838
 
 patchedDependencies:
   '@whiskeysockets/baileys': 6895573a73d3c6b125290a79ef0e1e020878532248285e1b9935ab5409a80127
@@ -1263,9 +1265,9 @@ packages:
   libphonenumber-js@1.13.15:
     resolution: {integrity: sha512-AHdhEQeDFEJ4GKDAQ9AwxChy+v2kUILUB3TGQRpkXMkWePjXTU/WQEzWVQoIx/Gz8fE73Wr5SEuZCy2vk8jrMQ==}
 
-  libsignal@https://codeload.github.com/WhiskeySockets/libsignal-node/tar.gz/64345d0e30ca6adba46d76a90f9546270002fe7d:
-    resolution: {gitHosted: true, integrity: sha512-5JauDsCLX3/ez/2OrwD1PBpGN3Xoj9b5kB7sHiQXEQhzZKdH8Om5hW/uD8L53f3kqH+Go/nG2U+iX1HXW43zTw==, tarball: https://codeload.github.com/WhiskeySockets/libsignal-node/tar.gz/64345d0e30ca6adba46d76a90f9546270002fe7d}
-    version: 6.0.1
+  libsignal@https://codeload.github.com/WhiskeySockets/libsignal-node/tar.gz/bcea72df9ec34d9d9140ab30619cf479c7c144c7:
+    resolution: {gitHosted: true, integrity: sha512-KmRMuAYSfd4upRD0xOgKbURxRXNE8X8NtgmkUOJFXOn9ESSCXguIZ7PJu8OBJIr7KGww41Vf/Pbgko+PgWQ55g==, tarball: https://codeload.github.com/WhiskeySockets/libsignal-node/tar.gz/bcea72df9ec34d9d9140ab30619cf479c7c144c7}
+    version: 6.0.0
 
   lightningcss-android-arm64@1.33.0:
     resolution: {integrity: sha512-gEpRTalKdosp4Bb8qWtc2iOgE5SeIHlpS1up9bFq2wAyYhl1UdTObYiHe98zEM9SQvSoqQZ1IQD0JNpg3Ml5pg==}
@@ -2300,7 +2302,7 @@ snapshots:
       axios: 1.20.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)
       cache-manager: 5.7.6
       libphonenumber-js: 1.13.15
-      libsignal: https://codeload.github.com/WhiskeySockets/libsignal-node/tar.gz/64345d0e30ca6adba46d76a90f9546270002fe7d
+      libsignal: https://codeload.github.com/WhiskeySockets/libsignal-node/tar.gz/bcea72df9ec34d9d9140ab30619cf479c7c144c7
       lodash: 4.18.1
       music-metadata: 7.14.0(supports-color@7.2.0)
       pino: 9.14.0
@@ -2806,7 +2808,7 @@ snapshots:
 
   libphonenumber-js@1.13.15: {}
 
-  libsignal@https://codeload.github.com/WhiskeySockets/libsignal-node/tar.gz/64345d0e30ca6adba46d76a90f9546270002fe7d:
+  libsignal@https://codeload.github.com/WhiskeySockets/libsignal-node/tar.gz/bcea72df9ec34d9d9140ab30619cf479c7c144c7:
     dependencies:
       curve25519-js: 0.0.4
       protobufjs: 7.6.6

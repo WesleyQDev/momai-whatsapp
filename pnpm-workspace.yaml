@@ -1,6 +1,12 @@
 overrides:
   axios: 1.20.0
   follow-redirects: 1.16.2
+  # Pin Baileys' floating github: tarball subdependencies to the exact
+  # commits previously recorded in pnpm-lock.yaml, so a lockfile refresh
+  # cannot silently move the Signal implementation (SEC-23). pnpm 12
+  # records sha512 integrity for both in the lockfile.
+  libsignal: https://codeload.github.com/WhiskeySockets/libsignal-node/tar.gz/bcea72df9ec34d9d9140ab30619cf479c7c144c7
+  '@whiskeysockets/eslint-config': https://codeload.github.com/whiskeysockets/eslint-config/tar.gz/299e8389baf62f9aa3034de18ff0d62cc0a5e838
 
 patchedDependencies:
   '@whiskeysockets/baileys': patches/@whiskeysockets__baileys.patch

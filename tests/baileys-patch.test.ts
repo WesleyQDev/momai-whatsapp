@@ -18,6 +18,11 @@ describe('baileys dependency pin (item 22)', () => {
     )
     expect(workspace).toContain('axios: 1.20.0')
     expect(workspace).toContain('follow-redirects: 1.16.2')
+    // SEC-23: Baileys' floating github: tarball deps stay pinned to the
+    // commits recorded in the lockfile, with sha512 integrity in the lock.
+    expect(workspace).toContain(
+      'libsignal: https://codeload.github.com/WhiskeySockets/libsignal-node/tar.gz/bcea72df9ec34d9d9140ab30619cf479c7c144c7'
+    )
   })
 
   it('declares react and react-dom as devDependencies (TS-13)', () => {
