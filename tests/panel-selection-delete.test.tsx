@@ -99,7 +99,7 @@ describe('WhatsApp message selection and deletion flow', () => {
     await flush()
 
     // Right-click first message
-    const msg1El = container.querySelector('#msg-1000')
+    const msg1El = container.querySelector('#msg-msg-1')
     expect(msg1El).not.toBeNull()
 
     await act(async () => {
@@ -134,7 +134,7 @@ describe('WhatsApp message selection and deletion flow', () => {
     expect(container.textContent).toContain('1 selecionada')
 
     // Click second message to select it as well
-    const msg2El = container.querySelector('#msg-2000')
+    const msg2El = container.querySelector('#msg-msg-2')
     expect(msg2El).not.toBeNull()
     await act(async () => {
       msg2El!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -248,7 +248,7 @@ describe('WhatsApp message selection and deletion flow', () => {
     await flush()
 
     // Right-click message to open context menu
-    const msg1El = container.querySelector('#msg-1000')
+    const msg1El = container.querySelector('#msg-msg-1')
     expect(msg1El).not.toBeNull()
 
     await act(async () => {

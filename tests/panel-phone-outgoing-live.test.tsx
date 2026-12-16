@@ -108,7 +108,7 @@ describe('Live updates for messages sent from user smartphone', () => {
     expect(container.textContent).toContain('Ai')
   })
 
-  it('appends outgoing message sent from smartphone when matching by non-generic contact name', async () => {
+  it('does not append an outgoing message when only the contact name matches', async () => {
     // Overlay opened with LID and no JID prop, but contact name "Paisão"
     await act(async () => {
       root.render(
@@ -128,7 +128,7 @@ describe('Live updates for messages sent from user smartphone', () => {
     })
     await flush()
 
-    // Message sent from smartphone carrying contact: 'Paisão'
+    // Message sent from smartphone carrying contact: 'Paisão' for another JID
     await act(async () => {
       __emitExtensionEvent({
         eventType: 'message_sent',
@@ -136,6 +136,46 @@ describe('Live updates for messages sent from user smartphone', () => {
           jid: PAISAO_PHONE_JID,
           contact: 'Paisão',
           contactName: 'Paisão',
+          id: 'MSG-PHONE-2',
+          direction: 'outgoing',
+          text: 'Ai',
+          from: 'Você',
+          timestamp: NOW_SEC
+        }
+      })
+    })
+    await flush()
+
+    expect(container.textContent).not.toContain('Ai')
+  })
+
+  it('appends outgoing message when event carries the overlay lid alias', async () => {
+    await act(async () => {
+      root.render(
+        <WhatsAppNotificationCard
+          data={{
+            contact: 'Paisão',
+            contactJid: PAISAO_LID,
+            isHistoryOverlay: true,
+            conversationHistory: [
+              { id: 'in-1', direction: 'incoming', text: 'Kkk', timestamp: NOW_SEC - 60, from: 'Paisão' }
+            ],
+            quickReplies: [],
+            onClose: vi.fn()
+          }}
+        />
+      )
+    })
+    await flush()
+
+    await act(async () => {
+      __emitExtensionEvent({
+        eventType: 'message_sent',
+        data: {
+          jid: PAISAO_PHONE_JID,
+          contact: 'Paisão',
+          contactName: 'Paisão',
+          lid: PAISAO_LID,
           id: 'MSG-PHONE-2',
           direction: 'outgoing',
           text: 'Ai',

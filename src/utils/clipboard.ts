@@ -26,18 +26,20 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
   try {
     if (typeof document !== 'undefined' && document.body) {
       const textarea = document.createElement('textarea')
-      textarea.value = text
-      textarea.style.position = 'fixed'
-      textarea.style.left = '-9999px'
-      textarea.style.top = '-9999px'
-      textarea.style.opacity = '0'
-      textarea.setAttribute('readonly', '')
-      document.body.appendChild(textarea)
-      textarea.focus()
-      textarea.select()
-      const successful = document.execCommand('copy')
-      document.body.removeChild(textarea)
-      return successful
+      try {
+        textarea.value = text
+        textarea.style.position = 'fixed'
+        textarea.style.left = '-9999px'
+        textarea.style.top = '-9999px'
+        textarea.style.opacity = '0'
+        textarea.setAttribute('readonly', '')
+        document.body.appendChild(textarea)
+        textarea.focus()
+        textarea.select()
+        return document.execCommand('copy') === true
+      } finally {
+        if (textarea.parentNode) textarea.parentNode.removeChild(textarea)
+      }
     }
   } catch {
     // Best effort
