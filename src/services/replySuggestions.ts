@@ -35,6 +35,7 @@ export interface ReplySuggestionCache {
 }
 
 export const REPLY_SUGGESTIONS_CACHE_TTL_MS = 30000
+export const REPLY_SUGGESTIONS_CACHE_MAX_ENTRIES = 50
 
 const MAX_HISTORY_LINES = 8
 const MAX_HISTORY_LINE_CHARS = 200
@@ -55,6 +56,27 @@ function clipText(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, max)}…` : value
 }
 
+// Untrusted names/messages must not be able to close or forge the prompt
+// delimiters (`<conversa>`, `<contato>`), and header values must stay on one
+// line so a display name cannot inject a fake speaker/instruction line.
+function neutralizePromptDelimiters(value: unknown): string {
+  return String(value ?? '').replace(/[<>]/g, '')
+}
+
+function sanitizePromptHeader(value: unknown): string {
+  return neutralizePromptDelimiters(value).replace(/\s+/g, ' ').trim()
+}
+
+function hashCacheKeyPart(value: string): string {
+  let hash = 0x811c9dc5
+  const text = String(value || '')
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -68,21 +90,29 @@ export function buildReplySuggestionPrompt(ctx: ReplySuggestionContext): {
     .filter((line) => line && typeof line.text === 'string' && line.text.trim())
     .slice(-MAX_HISTORY_LINES)
     .map((line) => {
-      const text = clipText(String(line.text).trim(), MAX_HISTORY_LINE_CHARS)
+      const text = neutralizePromptDelimiters(
+        clipText(String(line.text).trim(), MAX_HISTORY_LINE_CHARS)
+      )
       if (line.direction === 'outgoing') return `Eu: ${text}`
-      const speaker = String(line.from || '').trim()
+      const speaker = sanitizePromptHeader(line.from)
       return isGenericSpeaker(speaker) ? text : `${speaker}: ${text}`
     })
-  const latest = clipText(String(ctx.latestMessage || '').trim(), MAX_HISTORY_LINE_CHARS)
+  const latest = neutralizePromptDelimiters(
+    clipText(String(ctx.latestMessage || '').trim(), MAX_HISTORY_LINE_CHARS)
+  )
   const rawTranscript =
     lines.length > 0 ? lines.join('\n') : latest ? `Última mensagem recebida: "${latest}"` : ''
-  // Untrusted conversation content is delimited and size-capped so it can never
-  // be mistaken for instructions or blow the model context (item 11).
+  // Untrusted conversation content is delimited, stripped of delimiter
+  // characters and size-capped so it can never be mistaken for instructions,
+  // close the wrapper or blow the model context (item 11).
   const transcript = rawTranscript
     ? `<conversa>\n${clipText(rawTranscript, MAX_TRANSCRIPT_CHARS)}\n</conversa>`
     : ''
   const counterpart = ctx.isGroup ? 'Grupo' : 'Conversa com'
-  const header = ctx.contactName ? `${counterpart}: ${ctx.contactName}` : ''
+  const safeContactName = sanitizePromptHeader(ctx.contactName)
+  const header = safeContactName
+    ? `${counterpart}: <contato>${safeContactName}</contato>`
+    : ''
 
   const system = [
     'Você sugere respostas curtas de WhatsApp para o usuário enviar.',
@@ -126,9 +156,16 @@ export function sanitizeSuggestions(raw: unknown, max = MAX_SUGGESTIONS): string
 
 export function createReplySuggestionCache(
   ttlMs = REPLY_SUGGESTIONS_CACHE_TTL_MS,
-  now: () => number = () => Date.now()
+  now: () => number = () => Date.now(),
+  maxEntries = REPLY_SUGGESTIONS_CACHE_MAX_ENTRIES
 ): ReplySuggestionCache {
   const store = new Map<string, { value: string[]; expiresAt: number }>()
+  const limit = Math.max(0, Math.floor(maxEntries))
+  const pruneExpired = (current: number) => {
+    for (const [key, entry] of store) {
+      if (current >= entry.expiresAt) store.delete(key)
+    }
+  }
   return {
     get(key: string): string[] | null {
       const entry = store.get(key)
@@ -137,19 +174,42 @@ export function createReplySuggestionCache(
         store.delete(key)
         return null
       }
+      // LRU touch: recently read entries survive eviction longer.
+      store.delete(key)
+      store.set(key, entry)
       return entry.value
     },
     set(key: string, value: string[]): void {
-      store.set(key, { value, expiresAt: now() + ttlMs })
+      const current = now()
+      pruneExpired(current)
+      if (store.has(key)) store.delete(key)
+      if (limit > 0) {
+        store.set(key, { value, expiresAt: current + ttlMs })
+        while (store.size > limit) {
+          const oldest = store.keys().next().value
+          if (oldest === undefined) break
+          store.delete(oldest)
+        }
+      }
     }
   }
 }
 
 export function replySuggestionCacheKey(ctx: ReplySuggestionContext): string {
-  const last = String(ctx.latestMessage || '').trim()
-  const history = ctx.history || []
-  const tail = history.length > 0 ? String(history[history.length - 1]?.text || '').trim() : ''
-  return `${ctx.contactJid || ctx.contactName || 'unknown'}|${last}|${tail}|${ctx.language || ''}`
+  const chat = String(ctx.contactJid || '').trim().toLowerCase()
+  const nameHash = hashCacheKeyPart(String(ctx.contactName || '').trim().toLowerCase())
+  const chatPart = chat || `name:${nameHash}`
+  const latestHash = hashCacheKeyPart(String(ctx.latestMessage || '').trim())
+  const history = (ctx.history || [])
+    .filter((line) => line && typeof line.text === 'string' && line.text.trim())
+    .slice(-MAX_HISTORY_LINES)
+    .map(
+      (line) =>
+        `${line.direction || ''}\u0001${String(line.from || '').trim()}\u0001${String(line.text || '').trim()}`
+    )
+    .join('\u0002')
+  const historyHash = hashCacheKeyPart(history)
+  return `${chatPart}|${ctx.isGroup ? 'g' : 'd'}|${nameHash}|${latestHash}|${historyHash}|${ctx.language || ''}`
 }
 
 function hasContext(ctx: ReplySuggestionContext): boolean {

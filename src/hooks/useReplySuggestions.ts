@@ -37,31 +37,41 @@ export interface ReplySuggestionsState {
  */
 export function useReplySuggestions(options: UseReplySuggestionsOptions): ReplySuggestionsState {
   const { enabled = true, fallback, ...context } = options
-  const [state, setState] = useState<ReplySuggestionsState>(() => ({
-    suggestions: [],
-    loading: enabled
+  const key = replySuggestionCacheKey(context)
+  const fallbackList = fallback ?? []
+  const [state, setState] = useState<{ key: string; value: ReplySuggestionsState }>(() => ({
+    key,
+    value: { suggestions: [], loading: enabled }
   }))
   const generationRef = useRef(0)
-  const key = replySuggestionCacheKey(context)
 
   useEffect(() => {
     const generation = generationRef.current + 1
     generationRef.current = generation
-    const fallbackList = fallback ?? []
 
     if (!enabled) {
-      setState({ suggestions: fallbackList, loading: false })
+      setState({ key, value: { suggestions: fallbackList, loading: false } })
       return
     }
 
-    setState({ suggestions: [], loading: true })
+    setState({ key, value: { suggestions: [], loading: true } })
     const { llm, api } = resolveSdkSurfaces()
     generateReplySuggestions(llm, context, { cache, fallback: fallbackList, api }).then((next) => {
-      if (generation === generationRef.current) setState({ suggestions: next, loading: false })
+      if (generation === generationRef.current) {
+        setState({ key, value: { suggestions: next, loading: false } })
+      }
     })
     // Re-runs only when the contextual key or the enabled flag changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, key])
 
-  return state
+  // Never expose suggestions generated for the previous chat/context while the
+  // new effect has not settled yet.
+  if (state.key !== key) {
+    return enabled
+      ? { suggestions: [], loading: true }
+      : { suggestions: fallbackList, loading: false }
+  }
+
+  return state.value
 }
