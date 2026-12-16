@@ -1,8 +1,35 @@
 import { describe, it, expect } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
 import * as runtimeModule from '../runtime'
 import manifest from '../manifest.json'
 
 const runtime = ((runtimeModule as any).default || runtimeModule) as any
+const manifestData = manifest as any
+const workerSource = fs.readFileSync(
+  path.join(process.cwd(), manifestData.backgroundScript || 'background-worker.ts'),
+  'utf8'
+)
+
+function extractWorkerToolCases(source: string): string[] {
+  const start = source.indexOf('switch (toolName)')
+  expect(start, 'main tool dispatch switch').toBeGreaterThanOrEqual(0)
+  const rest = source.slice(start)
+  const defaultIndex = rest.indexOf('\n        default: {')
+  const block = defaultIndex >= 0 ? rest.slice(0, defaultIndex) : rest
+  return [...block.matchAll(/^\s*case\s+['"]([^'"]+)['"]\s*:/gm)].map((match) => match[1])
+}
+
+function toolByName(name: string): any {
+  return manifestData.tools.find((tool: any) => tool.name === name)
+}
+
+function extractDefaultBlock(source: string): string {
+  const start = source.indexOf('\n        default: {')
+  expect(start, 'main tool dispatch default').toBeGreaterThanOrEqual(0)
+  const end = source.indexOf('\n      }\n      process.send(', start)
+  return source.slice(start, end > start ? end : undefined)
+}
 
 describe('tool contract (item 10)', () => {
   it('exposes the manifest tools as the single source of truth', () => {
@@ -21,5 +48,181 @@ describe('tool contract (item 10)', () => {
         [...(tool.parameters.required || [])].sort()
       )
     }
+  })
+
+  it('has every worker switch case declared in manifest.tools', () => {
+    const workerCases = new Set(extractWorkerToolCases(workerSource))
+    const manifestNames = new Set(manifestData.tools.map((tool: any) => tool.name))
+
+    const missingFromManifest = [...workerCases].filter((name) => !manifestNames.has(name))
+    const missingFromWorker = [...manifestNames].filter((name) => !workerCases.has(name))
+
+    expect(missingFromManifest).toEqual([])
+    expect(missingFromWorker).toEqual([])
+  })
+
+  it('removes legacy aliases that were never part of the tool catalog', () => {
+    const workerCases = new Set(extractWorkerToolCases(workerSource))
+    const manifestNames = new Set(manifestData.tools.map((tool: any) => tool.name))
+    for (const alias of ['react_to_message', 'logout']) {
+      expect(workerCases.has(alias), alias).toBe(false)
+      expect(manifestNames.has(alias), alias).toBe(false)
+    }
+  })
+
+  it('returns an explicit unknown-tool error instead of falling back to panel data', () => {
+    const defaultBlock = extractDefaultBlock(workerSource)
+    expect(defaultBlock).toContain('Ferramenta desconhecida: ${toolName}')
+    expect(defaultBlock).toContain('Ferramenta não informada.')
+    expect(defaultBlock).not.toContain('result = await getPanelData()')
+    // Intentional voice command path stays reachable through the default branch.
+    expect(defaultBlock).toContain('responda')
+    expect(manifestData.tools.some((tool: any) => tool.name === 'panel')).toBe(true)
+  })
+
+  it('registers restart_auth and declares its force parameter', () => {
+    expect(extractWorkerToolCases(workerSource)).toContain('restart_auth')
+    const restartAuth = toolByName('restart_auth')
+    expect(restartAuth).toBeTruthy()
+    expect(restartAuth.uiOnly).toBe(true)
+    expect(restartAuth.parameters.properties.force.type).toBe('boolean')
+    const requestQr = toolByName('request_qr')
+    expect(requestQr.parameters.properties.force.type).toBe('boolean')
+  })
+
+  it('declares every event emitted by the worker in manifest.eventTypes', () => {
+    const emitted = new Set(
+      [...workerSource.matchAll(/sendEvent\(\s*['"]([^'"]+)['"]/g)].map((match) => match[1])
+    )
+    for (const eventName of emitted) {
+      expect(manifestData.eventTypes, `event ${eventName}`).toHaveProperty(eventName)
+    }
+    expect(emitted.has('history_updated')).toBe(false)
+  })
+
+  it('removes the ghost imageDataUri field/default and declares real message fields', () => {
+    expect(JSON.stringify(manifestData)).not.toContain('imageDataUri')
+    const fields = manifestData.eventTypes.whatsapp_message.fields
+    for (const field of [
+      'contact',
+      'senderName',
+      'contactJid',
+      'senderJid',
+      'id',
+      'quoted',
+      'message',
+      'audio',
+      'sticker',
+      'image',
+      'document',
+      'documentName',
+      'video',
+      'recentMedia',
+      'contactAvatar',
+      'timestamp',
+      'isGroup',
+      'isStatus',
+      'statusContext',
+      'groupName',
+      'defaultContact'
+    ]) {
+      expect(fields, `whatsapp_message field ${field}`).toHaveProperty(field)
+    }
+    expect(fields.image.type).toBe('string')
+    expect(fields.isGroup.type).toBe('boolean')
+    expect(fields.contactJid['x-options-source']).toEqual({ tool: 'list_contacts' })
+    const sendMessage = toolByName('send_message')
+    expect(sendMessage.parameters.properties.image.default).toBeUndefined()
+    expect(sendMessage.parameters.required).not.toContain('message')
+  })
+
+  it('declares runtime-read parameters on public tools', () => {
+    const sendMessage = toolByName('send_message')
+    for (const param of ['statusContext', 'quoted', 'quotedMessage', 'quotedMessageId']) {
+      expect(sendMessage.parameters.properties).toHaveProperty(param)
+    }
+    const voice = toolByName('send_voice_note')
+    expect(voice.parameters.properties).toHaveProperty('jid')
+    expect(voice.parameters.properties).toHaveProperty('message')
+    const reaction = toolByName('send_reaction')
+    for (const param of ['jid', 'id', 'fromMe', 'participant']) {
+      expect(reaction.parameters.properties).toHaveProperty(param)
+    }
+    const privacy = toolByName('set_presence_privacy')
+    expect(privacy.description).toMatch(/exatamente uma forma/i)
+  })
+
+  it('guards get_conversation against a missing jid', () => {
+    const start = workerSource.indexOf("case 'get_conversation': {")
+    expect(start).toBeGreaterThanOrEqual(0)
+    const block = workerSource.slice(start, start + 900)
+    expect(block).toContain('if (!rawJid)')
+    expect(block).toContain("result = { ok: false, error: 'jid is required' }")
+  })
+
+  it('keeps declared routes and automation events wired to manifest tools/events', () => {
+    const manifestNames = new Set(manifestData.tools.map((tool: any) => tool.name))
+    for (const route of manifestData.routes || []) {
+      expect(manifestNames.has(route.tool), `route tool ${route.tool}`).toBe(true)
+    }
+    for (const eventName of ['message_reaction', 'conversation_read', 'badge_update']) {
+      expect(manifestData.eventTypes).toHaveProperty(eventName)
+    }
+    expect(extractWorkerToolCases(workerSource)).toContain('request_qr')
+  })
+
+  it('requires confirmation for destructive/external-effect tools and hides internal hooks', () => {
+    for (const name of [
+      'delete_message',
+      'set_presence_privacy',
+      'open_document',
+      'remove_contact',
+      'send_reaction',
+      'send_voice_note'
+    ]) {
+      const tool = toolByName(name)
+      expect(tool.permission, name).toBe('ask')
+    }
+    const policy = toolByName('media_path_policy')
+    expect(policy.uiOnly).toBe(true)
+    expect(policy.permission).toBe('allow')
+  })
+
+  it('declares internal uiOnly tools with their real schemas', () => {
+    const expectedProps: Record<string, string[]> = {
+      delete_chat_messages: ['jid', 'messages', 'deleteForEveryone'],
+      fetch_gifs: ['query', 'limit'],
+      set_actions: ['actions'],
+      update_settings: ['notificationsDisabled', 'statusNotificationsDisabled'],
+      history_overlay_presence: ['jid', 'contactJid', 'state'],
+      toggle_monitoring: ['contact'],
+      process_notification: ['audio', 'sticker', 'image', 'document', 'documentName', 'video']
+    }
+    for (const [name, props] of Object.entries(expectedProps)) {
+      const tool = toolByName(name)
+      expect(tool, name).toBeTruthy()
+      expect(tool.uiOnly, name).toBe(true)
+      expect(tool.permission, name).toBe('allow')
+      for (const prop of props) {
+        expect(tool.parameters.properties, `${name}.${prop}`).toHaveProperty(prop)
+      }
+    }
+  })
+
+  it('declares real permissions, storage locations and no dead host hooks', () => {
+    expect(manifestData.permissions).toEqual(
+      expect.arrayContaining(['network', 'filesystem:read', 'filesystem:write', 'process'])
+    )
+    expect(manifestData.persistOnQuit).toBeUndefined()
+    expect(manifestData.voiceHooks).toBeUndefined()
+    for (const dir of ['audio/', 'images/', 'stickers/', 'documents/', 'videos/']) {
+      expect(manifestData.storage.locations).toContain(dir)
+    }
+    expect(manifestData.storage.locations).not.toContain('*.json (contatos, settings)')
+  })
+
+  it('does not offer the legacy imageDataUri token in the automations UI', () => {
+    const pageSource = fs.readFileSync(path.join(process.cwd(), 'src/page.tsx'), 'utf8')
+    expect(pageSource).not.toContain('{event.imageDataUri}')
   })
 })
