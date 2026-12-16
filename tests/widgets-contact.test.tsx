@@ -25,6 +25,8 @@ import {
 } from '../src/utils/recentConversations'
 import { __emitExtensionEvent, __resetExtensionEvents } from './stubs/momai-events'
 
+const API_BASE = 'http://127.0.0.1:8050'
+const ALLOWED_AVATAR = 'https://pps.whatsapp.net/mae.jpg'
 const NOW = 1758036670
 
 let serverHistory: any[]
@@ -37,7 +39,7 @@ function seedHistory(): void {
       text: 'teste',
       timestamp: NOW,
       direction: 'incoming',
-      profilePicUrl: 'https://example.com/mae.jpg'
+      profilePicUrl: ALLOWED_AVATAR
     },
     {
       jid: '5511999999999@s.whatsapp.net',
@@ -72,6 +74,13 @@ beforeEach(() => {
   ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   localStorage.clear()
   __resetExtensionEvents()
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: {
+      getApiBaseUrl: () => API_BASE,
+      getSessionToken: () => 'test-session-token'
+    }
+  })
   seedHistory()
   postMock.mockReset()
   postMock.mockImplementation(async (_path: unknown, body: any) => {
@@ -119,7 +128,7 @@ describe('whatsapp widgets show contact name and photo', () => {
         text: 'cheguei agora',
         timestamp: NOW + 120,
         direction: 'incoming',
-        profilePicUrl: 'https://example.com/mae.jpg'
+        profilePicUrl: ALLOWED_AVATAR
       },
       ...serverHistory
     ]
@@ -186,7 +195,7 @@ describe('whatsapp widgets show contact name and photo', () => {
           text: 'mensagem do cache',
           timestamp: NOW,
           direction: 'incoming',
-          profilePicUrl: 'https://example.com/mae.jpg'
+          profilePicUrl: ALLOWED_AVATAR
         }
       ])
     )
@@ -227,7 +236,7 @@ describe('whatsapp widgets show contact name and photo', () => {
           contactJid: '211093884559589@lid',
           message: 'chegou ao vivo',
           timestamp: NOW + 300,
-          contactAvatar: 'https://example.com/mae.jpg'
+          contactAvatar: ALLOWED_AVATAR
         }
       })
     })
@@ -265,7 +274,7 @@ describe('whatsapp widgets show contact name and photo', () => {
         text: 'mensagem em edicao',
         timestamp: NOW + 400,
         direction: 'incoming',
-        profilePicUrl: 'https://example.com/mae.jpg'
+        profilePicUrl: ALLOWED_AVATAR
       },
       ...serverHistory
     ]

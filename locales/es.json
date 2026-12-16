@@ -429,6 +429,7 @@
     "share": {
         "error_no_contact": "Escribe o selecciona un contacto o grupo.",
         "error_no_message": "Escribe un mensaje para enviar.",
+        "error_no_files": "No se pudo leer ningún archivo adjunto.",
         "error_no_server": "Servidor de la extensión no encontrado.",
         "error_send_failed": "No se pudo enviar el mensaje en WhatsApp.",
         "error_communicate": "Error al comunicarse con WhatsApp.",

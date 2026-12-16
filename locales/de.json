@@ -429,6 +429,7 @@
     "share": {
         "error_no_contact": "Gib einen Kontakt oder eine Gruppe ein oder wähle aus.",
         "error_no_message": "Gib eine Nachricht zum Senden ein.",
+        "error_no_files": "Keine angehängte Datei konnte gelesen werden.",
         "error_no_server": "Erweiterungsserver nicht gefunden.",
         "error_send_failed": "Die Nachricht konnte nicht über WhatsApp gesendet werden.",
         "error_communicate": "Fehler bei der Kommunikation mit WhatsApp.",

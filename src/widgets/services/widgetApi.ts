@@ -1,4 +1,5 @@
-import { api } from '../../services/api'
+import { api, COMMAND_PATH } from '../../services/api'
+import { isSafeAvatarUrl } from '../../utils/mediaUrl'
 import { resolveUnreadJid } from '../../utils/chatJid'
 import { mergeHistoryWithServer, toUnixSeconds, getDeletedNamesMap, isDeletedByName } from '../../utils/historySync'
 import { isMessageHiddenByLedger, loadRecentConversations } from '../../utils/recentConversations'
@@ -78,6 +79,11 @@ export function readCachedWidgetHistory(): WidgetHistoryMessage[] {
   }
 }
 
+function safeAvatarUrl(value: unknown): string | null {
+  if (typeof value !== 'string' || !value) return null
+  return isSafeAvatarUrl(value) ? value : null
+}
+
 function mapHistoryItem(item: NonNullable<HistoryResponse['history']>[number]): WidgetHistoryMessage {
   const jid = String(item.jid ?? '')
   return {
@@ -89,7 +95,7 @@ function mapHistoryItem(item: NonNullable<HistoryResponse['history']>[number]): 
     direction: normalizeDirection(item.direction),
     isGroup: Boolean(item.isGroup || jid.endsWith('@g.us')),
     groupName: item.groupName ? String(item.groupName) : null,
-    profilePicUrl: item.profilePicUrl ? String(item.profilePicUrl) : null,
+    profilePicUrl: safeAvatarUrl(item.profilePicUrl),
     hasMedia: Boolean(item.imageDataUri)
   } satisfies WidgetHistoryMessage
 }
@@ -99,7 +105,7 @@ function mapHistoryItem(item: NonNullable<HistoryResponse['history']>[number]): 
  * so widgets show the same contact names and photos as the extension.
  */
 export async function fetchRecentHistory(limit = 20): Promise<WidgetHistoryMessage[]> {
-  const res = await api.post('/extensions/whatsapp/command', {
+  const res = await api.post(COMMAND_PATH, {
     toolName: 'get_history',
     args: {}
   })
@@ -204,7 +210,7 @@ export function mapEventToWidgetMessage(eventType: string, data: any): WidgetHis
     direction: 'incoming',
     isGroup,
     groupName: data.groupName ? String(data.groupName) : null,
-    profilePicUrl: data.contactAvatar ? String(data.contactAvatar) : null,
+    profilePicUrl: safeAvatarUrl(data.contactAvatar),
     hasMedia
   }
 }
@@ -216,7 +222,7 @@ export function mapEventToWidgetMessage(eventType: string, data: any): WidgetHis
 export async function fetchAvatars(jids: string[]): Promise<Record<string, string>> {
   const unique = [...new Set(jids.filter((jid) => typeof jid === 'string' && jid.includes('@')))]
   if (unique.length === 0) return {}
-  const res = await api.post('/extensions/whatsapp/command', {
+  const res = await api.post(COMMAND_PATH, {
     toolName: 'get_avatars',
     args: { jids: unique }
   })
@@ -225,13 +231,13 @@ export async function fetchAvatars(jids: string[]): Promise<Record<string, strin
   if (!avatars || typeof avatars !== 'object') return {}
   const result: Record<string, string> = {}
   for (const [jid, url] of Object.entries(avatars)) {
-    if (typeof url === 'string' && url !== '') result[jid] = url
+    if (typeof url === 'string' && isSafeAvatarUrl(url)) result[jid] = url
   }
   return result
 }
 
 export async function fetchConnection(): Promise<{ connected: boolean; totalMessages: number }> {
-  const res = await api.post('/extensions/whatsapp/command', {
+  const res = await api.post(COMMAND_PATH, {
     toolName: 'get_stats',
     args: {}
   })

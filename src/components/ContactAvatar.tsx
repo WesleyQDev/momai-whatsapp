@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import ImageViewer from 'momai:image-viewer'
+import { isSafeAvatarUrl } from '../utils/mediaUrl'
 
 const getAvatarColor = (id: string): string => {
   let hash = 0
@@ -39,10 +40,12 @@ export default function ContactAvatar({
 }) {
   const [error, setError] = useState(false)
   const [showViewer, setShowViewer] = useState(false)
+  const safeSrc = isSafeAvatarUrl(src) ? (src as string) : null
 
   useEffect(() => {
     setError(false)
-  }, [src])
+    setShowViewer(false)
+  }, [safeSrc])
 
   const sizeClasses =
     size === 'xs'
@@ -55,11 +58,11 @@ export default function ContactAvatar({
 
   const finalClass = className || sizeClasses
 
-  if (src && !error) {
+  if (safeSrc && !error) {
     return (
       <>
         <img
-          src={src}
+          src={safeSrc}
           alt={name}
           onError={() => setError(true)}
           className={`${finalClass} rounded-full object-cover shrink-0 ${
@@ -72,7 +75,7 @@ export default function ContactAvatar({
           }}
         />
         {showViewer && !disableViewer && (
-          <ImageViewer src={src} alt={name} onClose={() => setShowViewer(false)} />
+          <ImageViewer src={safeSrc} alt={name} onClose={() => setShowViewer(false)} />
         )}
       </>
     )

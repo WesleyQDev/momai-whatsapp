@@ -30,12 +30,14 @@ import { renderTextWithLinks } from './utils/linkify'
 import { useReplySuggestions } from './hooks/useReplySuggestions'
 import { usePresence, useGroupPresence } from './hooks/usePresence'
 import { writePendingShare } from './services/share-intent'
+import { api, COMMAND_PATH, EXTENSION_ID, fetchCommand } from './services/api'
 import { useWindowDrag } from './utils/windowDrag'
 import ContextMenu from './components/ContextMenu'
 import MediaPicker from './components/MediaPicker'
 import { QuotedMessage } from './components/QuotedMessage'
 import { copyTextToClipboard } from './utils/clipboard'
-import { getApiBaseUrl } from './utils/apiBase'
+import { tryGetApiBaseUrl } from './utils/apiBase'
+import { isSafeAvatarUrl, isSafeGifUrl, isSafeMediaUrl } from './utils/mediaUrl'
 import ReactionPicker from './components/ReactionPicker'
 import MessageStatusIcon from './components/MessageStatusIcon'
 
@@ -54,44 +56,42 @@ const formatFileSize = (bytes?: number): string => {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-const isDirectUrl = (url: unknown): boolean => {
-  if (typeof url !== 'string' || !url) return false
-  return (
-    url.startsWith('data:') ||
-    url.startsWith('blob:') ||
-    url.startsWith('http://') ||
-    url.startsWith('https://') ||
-    url.startsWith('file://')
-  )
-}
+const isDirectUrl = (url: unknown): boolean => isSafeMediaUrl(url)
 
 const getAudioUrl = (filename: unknown): string => {
   if (typeof filename !== 'string' || !filename || filename === 'true') return ''
   if (isDirectUrl(filename)) return filename
-  const base = getApiBaseUrl()
-  return `${base}${sdk.media.url('momai-whatsapp', `audio/${encodeURIComponent(filename)}`)}`
+  if (filename.includes('/') || filename.includes('\\') || filename.includes(':')) return ''
+  const base = tryGetApiBaseUrl()
+  if (!base) return ''
+  return `${base}${sdk.media.url(EXTENSION_ID, `audio/${encodeURIComponent(filename)}`)}`
 }
 
 const getStickerUrl = (filename: unknown): string => {
   if (typeof filename !== 'string' || !filename || filename === 'true') return ''
   if (isDirectUrl(filename)) return filename
-  const base = getApiBaseUrl()
-  return `${base}${sdk.media.url('momai-whatsapp', `stickers/${encodeURIComponent(filename)}`)}`
+  if (filename.includes('/') || filename.includes('\\') || filename.includes(':')) return ''
+  const base = tryGetApiBaseUrl()
+  if (!base) return ''
+  return `${base}${sdk.media.url(EXTENSION_ID, `stickers/${encodeURIComponent(filename)}`)}`
 }
 
 const getImageUrl = (filename: unknown): string => {
   if (typeof filename !== 'string' || !filename || filename === 'true') return ''
   if (isDirectUrl(filename)) return filename
-  if (filename.includes('/') || filename.includes('\\')) return ''
-  const base = getApiBaseUrl()
-  return `${base}${sdk.media.url('momai-whatsapp', `images/${encodeURIComponent(filename)}`)}`
+  if (filename.includes('/') || filename.includes('\\') || filename.includes(':')) return ''
+  const base = tryGetApiBaseUrl()
+  if (!base) return ''
+  return `${base}${sdk.media.url(EXTENSION_ID, `images/${encodeURIComponent(filename)}`)}`
 }
 
 const getVideoUrl = (filename: unknown): string => {
   if (typeof filename !== 'string' || !filename || filename === 'true') return ''
   if (isDirectUrl(filename)) return filename
-  const base = getApiBaseUrl()
-  return `${base}${sdk.media.url('momai-whatsapp', `videos/${encodeURIComponent(filename)}`)}`
+  if (filename.includes('/') || filename.includes('\\') || filename.includes(':')) return ''
+  const base = tryGetApiBaseUrl()
+  if (!base) return ''
+  return `${base}${sdk.media.url(EXTENSION_ID, `videos/${encodeURIComponent(filename)}`)}`
 }
 
 // Placeholder texts used for media messages without a caption (both locales).
@@ -174,10 +174,12 @@ function MediaThumbnail({
     size === 'sm'
       ? 'w-20 h-20 object-cover rounded-[11px] drop-shadow-sm select-none pointer-events-auto hover:scale-105 transition-transform cursor-pointer'
       : 'w-40 h-40 sm:w-48 sm:h-48 object-cover rounded-[13px] drop-shadow-sm select-none pointer-events-auto hover:scale-[1.02] transition-transform cursor-pointer'
+  const safeSrc = isSafeMediaUrl(src) ? src : ''
+  if (!safeSrc) return null
   return (
     <div className="relative shrink-0 group/thumb">
       <img
-        src={src}
+        src={safeSrc}
         alt={alt}
         className={imgClass}
         loading="lazy"
@@ -212,10 +214,12 @@ function VideoThumbnail({
     size === 'sm'
       ? 'w-20 h-20 rounded-[11px] drop-shadow-sm select-none pointer-events-auto hover:scale-105 transition-transform cursor-pointer'
       : 'w-40 h-40 sm:w-48 sm:h-48 rounded-[13px] drop-shadow-sm select-none pointer-events-auto hover:scale-[1.02] transition-transform cursor-pointer'
+  const safeSrc = isSafeMediaUrl(src) ? src : ''
+  if (!safeSrc) return null
   return (
     <div className="relative shrink-0 group/thumb" onClick={onOpen} title={t('panel.video_click')}>
       <video
-        src={src}
+        src={safeSrc}
         preload="metadata"
         muted
         playsInline
@@ -249,21 +253,23 @@ function GifThumbnail({
   timestampOverlay?: React.ReactNode
 }) {
   const { t } = useI18n()
+  const safeSrc = isSafeGifUrl(src) ? src : ''
   const isVideo =
-    src.endsWith('.mp4') ||
-    src.includes('.mp4?') ||
-    src.includes('/mp4') ||
-    src.startsWith('data:video/')
+    safeSrc.endsWith('.mp4') ||
+    safeSrc.includes('.mp4?') ||
+    safeSrc.includes('/mp4') ||
+    safeSrc.startsWith('data:video/')
   const containerClass =
     size === 'sm'
       ? 'w-24 h-24 sm:w-28 sm:h-28 rounded-[11px] drop-shadow-xs select-none pointer-events-auto hover:scale-105 transition-transform cursor-pointer relative overflow-hidden bg-black/10'
       : 'w-44 h-44 sm:w-52 sm:h-52 rounded-[13px] drop-shadow-xs select-none pointer-events-auto hover:scale-[1.01] transition-transform cursor-pointer relative overflow-hidden bg-black/10'
+  if (!safeSrc) return null
 
   return (
     <div className={containerClass} onClick={onOpen} title={t('panel.gif_click')}>
       {isVideo ? (
         <video
-          src={src}
+          src={safeSrc}
           autoPlay
           loop
           muted
@@ -272,7 +278,7 @@ function GifThumbnail({
         />
       ) : (
         <img
-          src={src}
+          src={safeSrc}
           alt={alt}
           loading="lazy"
           className="w-full h-full object-cover rounded-[inherit]"
@@ -302,7 +308,8 @@ function StickerImg({
   useEffect(() => {
     setFailed(false)
   }, [src])
-  if (!src || failed) {
+  const safeSrc = isSafeMediaUrl(src) ? src : ''
+  if (!safeSrc || failed) {
     return (
       <div
         className="w-28 h-28 sm:w-36 sm:h-36 flex flex-col items-center justify-center gap-1 rounded-xl bg-input/40 border border-border/40 select-none cursor-pointer hover:scale-105 transition-transform"
@@ -318,7 +325,7 @@ function StickerImg({
   }
   return (
     <img
-      src={src}
+      src={safeSrc}
       alt="Sticker"
       className="w-28 h-28 sm:w-36 sm:h-36 object-contain drop-shadow-sm select-none pointer-events-auto hover:scale-105 transition-transform cursor-pointer"
       loading="lazy"
@@ -542,7 +549,7 @@ function OverlayImagePreview({
       >
         <img
           ref={imgRef}
-          src={src}
+          src={isSafeMediaUrl(src) ? src : undefined}
           alt={alt}
           style={{
             transform: zoom > 1 ? `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` : 'none',
@@ -589,7 +596,7 @@ function useOpenDocument() {
     setDocError(null)
     setOpeningFile(file)
     try {
-      const { data: res } = await sdk.api.post('/extensions/momai-whatsapp/command', {
+      const { data: res } = await api.post(COMMAND_PATH, {
         toolName: 'open_document',
         args: { filename: file, documentName: name || file }
       })
@@ -1066,17 +1073,18 @@ function ContactAvatar({
   id: string
   onOpenImage?: (src: string) => void
 }) {
-  const [stableSrc, setStableSrc] = useState<string | null>(src || null)
+  const safeSrc = isSafeAvatarUrl(src) ? (src as string) : null
+  const [stableSrc, setStableSrc] = useState<string | null>(safeSrc)
   const prevIdRef = useRef<string>(id)
 
   useEffect(() => {
     if (id !== prevIdRef.current) {
       prevIdRef.current = id
-      setStableSrc(src || null)
+      setStableSrc(safeSrc)
       return
     }
-    if (src) setStableSrc(src)
-  }, [src, id])
+    setStableSrc(safeSrc)
+  }, [safeSrc, id])
 
   if (stableSrc) {
     return (
@@ -1258,18 +1266,9 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
     const targetJid = contactJid
     void (async () => {
       try {
-        const base = getApiBaseUrl()
-        if (!base) return
-        const res = await fetch(`${base}/extensions/momai-whatsapp/command`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
-          },
-          body: JSON.stringify({
-            toolName: 'get_conversation',
-            args: { jid: targetJid, limit: 100 }
-          })
+        const res = await fetchCommand({
+          toolName: 'get_conversation',
+          args: { jid: targetJid, limit: 100 }
         })
         const resData: any = await res.json().catch(() => null)
         const serverHistory: any[] = Array.isArray(resData?.history) ? resData.history : []
@@ -1444,26 +1443,16 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
 
       if (targetId) {
         try {
-          const base = getApiBaseUrl()
-          if (base) {
-            await fetch(`${base}/extensions/momai-whatsapp/command`, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
-              },
-              body: JSON.stringify({
-                toolName: 'send_reaction',
-                args: {
-                  contact: chatJid,
-                  messageId: targetId,
-                  emoji: newEmoji,
-                  fromMe: targetMessage.direction === 'outgoing',
-                  participant: targetMessage.senderJid
-                }
-              })
-            })
-          }
+          await fetchCommand({
+            toolName: 'send_reaction',
+            args: {
+              contact: chatJid,
+              messageId: targetId,
+              emoji: newEmoji,
+              fromMe: targetMessage.direction === 'outgoing',
+              participant: targetMessage.senderJid
+            }
+          })
         } catch (err) {
           console.error('[WhatsApp Panel] Erro ao enviar reação:', err)
         }
@@ -1611,36 +1600,24 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
       // overlay dizia "apagada para todos" mesmo quando o envio falhava (item 14).
       let failed = false
       try {
-        const base = getApiBaseUrl()
-        if (!base) {
+        const res = await fetchCommand({
+          toolName: 'delete_chat_messages',
+          args: {
+            jid: contactJid,
+            messages: messagesToDelete.map((m) => ({
+              id: m.id,
+              timestamp: m.timestamp,
+              fromMe: m.direction === 'outgoing',
+              participant: m.senderJid
+            })),
+            deleteForEveryone
+          }
+        })
+        if (!res.ok) {
           failed = true
         } else {
-          const res = await fetch(`${base}/extensions/momai-whatsapp/command`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
-            },
-            body: JSON.stringify({
-              toolName: 'delete_chat_messages',
-              args: {
-                jid: contactJid,
-                messages: messagesToDelete.map((m) => ({
-                  id: m.id,
-                  timestamp: m.timestamp,
-                  fromMe: m.direction === 'outgoing',
-                  participant: m.senderJid
-                })),
-                deleteForEveryone
-              }
-            })
-          })
-          if (!res.ok) {
-            failed = true
-          } else {
-            const data = await res.json().catch(() => null)
-            if (data && data.ok === false) failed = true
-          }
+          const data = await res.json().catch(() => null)
+          if (data && data.ok === false) failed = true
         }
       } catch (err) {
         failed = true
@@ -1881,7 +1858,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
       const match = html.match(/src=["'](.*?)["']/i)
       if (match && match[1]) {
         const src = match[1]
-        if (src.startsWith('data:image/') || src.startsWith('http')) {
+        if (isSafeMediaUrl(src)) {
           setPastedImages((prev) => [...prev, src])
           setSendError('')
           inputRef.current?.focus()
@@ -1909,22 +1886,9 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
     setParticipantsError('')
 
     try {
-      const base = getApiBaseUrl()
-      if (!base) {
-        setParticipantsError(t('panel.server_error'))
-        return
-      }
-
-      const res = await fetch(`${base}/extensions/momai-whatsapp/command`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
-        },
-        body: JSON.stringify({
-          toolName: 'get_group_participants',
-          args: { groupJid: contactJid }
-        })
+      const res = await fetchCommand({
+        toolName: 'get_group_participants',
+        args: { groupJid: contactJid }
       })
 
       const resData = await res.json()
@@ -2000,7 +1964,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
     }
   }
 
-  // A share from another extension (e.g. a Bible verse) arrives as
+  // A share from another extension arrives as
   // `initialDraft` with the overlay data. The composer resets whenever the
   // chat target changes (overlay open included), so the draft is consumed
   // here: each unique chat+draft combination pre-fills once instead of
@@ -2049,14 +2013,14 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
 
   useEffect(() => {
     if (data?.contactAvatar) {
-      setAvatarSrc(data.contactAvatar)
+      setAvatarSrc(isSafeAvatarUrl(data.contactAvatar) ? data.contactAvatar : null)
     } else if (contactJid) {
-      const base = getApiBaseUrl()
+      const base = tryGetApiBaseUrl()
       if (!base) return
-      const avatarUrl = `${base}${sdk.media.url('momai-whatsapp', `avatars/${encodeURIComponent(contactJid)}.jpg`)}`
+      const avatarUrl = `${base}${sdk.media.url(EXTENSION_ID, `avatars/${encodeURIComponent(contactJid)}.jpg`)}`
       fetch(avatarUrl)
         .then((r) => {
-          if (r.ok) setAvatarSrc(avatarUrl)
+          if (r.ok) setAvatarSrc(isSafeAvatarUrl(avatarUrl) ? avatarUrl : null)
         })
         .catch(() => { })
     }
@@ -2065,18 +2029,9 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   const notifyConversationRead = useCallback(() => {
     if (!contactJid) return
     try {
-      const base = getApiBaseUrl()
-      if (!base) return
-      fetch(`${base}/extensions/momai-whatsapp/command`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
-        },
-        body: JSON.stringify({
-          toolName: 'mark_conversation_read',
-          args: { jid: contactJid }
-        })
+      void fetchCommand({
+        toolName: 'mark_conversation_read',
+        args: { jid: contactJid }
       }).catch(() => { })
     } catch { }
   }, [contactJid])
@@ -2123,23 +2078,16 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
         }
       } catch { }
       try {
-        const base = getApiBaseUrl()
-        if (!base) return
-        fetch(`${base}/extensions/momai-whatsapp/command`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
-          },
-          // keepalive: o `closed` precisa sair mesmo quando a janela fecha no
-          // mesmo instante (unmount/pagehide), senão o worker segue achando
-          // que o chat está aberto e suprime notificações até o TTL expirar.
-          keepalive: true,
-          body: JSON.stringify({
+        // keepalive: o `closed` precisa sair mesmo quando a janela fecha no
+        // mesmo instante (unmount/pagehide), senão o worker segue achando
+        // que o chat está aberto e suprime notificações até o TTL expirar.
+        void fetchCommand(
+          {
             toolName: 'history_overlay_presence',
             args: { jid: targetJid, state }
-          })
-        }).catch(() => { })
+          },
+          { keepalive: true }
+        ).catch(() => { })
       } catch { }
     }
     announce('opened')
@@ -2475,50 +2423,36 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
       setAttachedDocuments([])
       setSendError('')
       try {
-        const base = getApiBaseUrl()
-        if (!base) {
-          setSendError(t('panel.server_error'))
-          setSending(false)
-          return
-        }
-
-        const res = await fetch(`${base}/extensions/momai-whatsapp/command`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
-          },
-          body: JSON.stringify({
-            toolName: 'send_message',
-            args: {
-              contact: targetJid,
-              message: body,
-              ...(quotedPayload
-                ? {
-                  quotedMessageId: quotedPayload.id,
-                  quoted: quotedPayload
+        const res = await fetchCommand({
+          toolName: 'send_message',
+          args: {
+            contact: targetJid,
+            message: body,
+            ...(quotedPayload
+              ? {
+                quotedMessageId: quotedPayload.id,
+                quoted: quotedPayload
+              }
+              : {}),
+            ...(isStatus && data?.statusContext ? { statusContext: data.statusContext } : {}),
+            ...(imagesToSend.length > 0
+              ? { images: imagesToSend, image: imagesToSend[0] }
+              : {}),
+            ...(documentsToSend.length > 0
+              ? {
+                documents: documentsToSend.map((d) => ({
+                  dataUrl: d.dataUrl,
+                  fileName: d.name,
+                  mimetype: d.mimetype
+                })),
+                document: {
+                  dataUrl: documentsToSend[0].dataUrl,
+                  fileName: documentsToSend[0].name,
+                  mimetype: documentsToSend[0].mimetype
                 }
-                : {}),
-              ...(isStatus && data?.statusContext ? { statusContext: data.statusContext } : {}),
-              ...(imagesToSend.length > 0
-                ? { images: imagesToSend, image: imagesToSend[0] }
-                : {}),
-              ...(documentsToSend.length > 0
-                ? {
-                  documents: documentsToSend.map((d) => ({
-                    dataUrl: d.dataUrl,
-                    fileName: d.name,
-                    mimetype: d.mimetype
-                  })),
-                  document: {
-                    dataUrl: documentsToSend[0].dataUrl,
-                    fileName: documentsToSend[0].name,
-                    mimetype: documentsToSend[0].mimetype
-                  }
-                }
-                : {})
-            }
-          })
+              }
+              : {})
+          }
         })
 
         const resData = await res.json()
@@ -2606,18 +2540,9 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   const loadStickers = useCallback(async () => {
     setLoadingStickers(true)
     try {
-      const base = getApiBaseUrl()
-      if (!base) return
-      const res = await fetch(`${base}/extensions/momai-whatsapp/command`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
-        },
-        body: JSON.stringify({
-          toolName: 'get_stickers',
-          args: {}
-        })
+      const res = await fetchCommand({
+        toolName: 'get_stickers',
+        args: {}
       })
       const resData = await res.json()
       if (resData?.ok && Array.isArray(resData.stickers)) {
@@ -2638,25 +2563,12 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
       setSending(true)
       setSendError('')
       try {
-        const base = getApiBaseUrl()
-        if (!base) {
-          setSendError(t('panel.server_error'))
-          setSending(false)
-          return
-        }
-        const res = await fetch(`${base}/extensions/momai-whatsapp/command`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
-          },
-          body: JSON.stringify({
-            toolName: 'send_message',
-            args: {
-              contact: targetJid,
-              sticker: stickerFilename
-            }
-          })
+        const res = await fetchCommand({
+          toolName: 'send_message',
+          args: {
+            contact: targetJid,
+            sticker: stickerFilename
+          }
         })
         const resData = await res.json()
         if (gen !== interactionGenRef.current) return
@@ -2697,25 +2609,12 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
       setSending(true)
       setSendError('')
       try {
-        const base = getApiBaseUrl()
-        if (!base) {
-          setSendError(t('panel.server_error'))
-          setSending(false)
-          return
-        }
-        const res = await fetch(`${base}/extensions/momai-whatsapp/command`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
-          },
-          body: JSON.stringify({
-            toolName: 'send_message',
-            args: {
-              contact: targetJid,
-              gif: gifUrl
-            }
-          })
+        const res = await fetchCommand({
+          toolName: 'send_message',
+          args: {
+            contact: targetJid,
+            gif: gifUrl
+          }
         })
         const resData = await res.json()
         if (gen !== interactionGenRef.current) return
@@ -4250,7 +4149,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                       >
                         <div className="flex items-center gap-2 min-w-0 flex-1">
                           <img
-                            src={imgSrc}
+                            src={isSafeMediaUrl(imgSrc) ? imgSrc : undefined}
                             alt={t('panel.image_number', { index: index + 1 })}
                             className="w-10 h-10 object-cover rounded-md border border-border shadow-sm shrink-0 cursor-pointer hover:opacity-80 transition-opacity"
                             onClick={() => setSelectedImageUrl(imgSrc)}
@@ -4449,7 +4348,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                             .filter(Boolean)
                             .join('\n')
                           if (text) {
-                            writePendingShare(text, 'whatsapp')
+                            writePendingShare(text, EXTENSION_ID)
                             await copyTextToClipboard(text)
                             showToast(t('page.ready_to_forward', { defaultValue: 'Pronto para encaminhar' }))
                           }
@@ -4805,7 +4704,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                   messageContextMenu.message.documentName ||
                   ''
                 if (textToForward) {
-                  writePendingShare(textToForward, 'whatsapp')
+                  writePendingShare(textToForward, EXTENSION_ID)
                   await copyTextToClipboard(textToForward)
                   showToast(t('page.ready_to_forward'))
                 }
@@ -5081,7 +4980,7 @@ export function WhatsAppReconnectCard({ data }: { data: any }) {
     setLoading(true)
     setError(null)
     try {
-      const { data: res } = await sdk.api.post('/extensions/momai-whatsapp/command', {
+      const { data: res } = await api.post(COMMAND_PATH, {
         toolName: 'restart_auth',
         args: {}
       })
