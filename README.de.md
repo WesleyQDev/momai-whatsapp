@@ -1,10 +1,10 @@
 # MomAI WhatsApp
 
-Verbinden Sie WhatsApp mit MomAI, um Unterhaltungen zu verfolgen und zu antworten, ohne zum Handy zu greifen. Die Erweiterung liest nur die Unterhaltungen der Kontakte und Gruppen, die Sie auswählen.
+Verbinden Sie WhatsApp mit MomAI, um Unterhaltungen zu verfolgen und zu antworten, ohne zum Handy zu greifen. Alle Kontakte und Gruppen werden standardmäßig überwacht — ignorieren Sie, wen Sie nicht verfolgen möchten.
 
 ## Was Sie damit machen können
 
-- Prioritäre Kontakte und Gruppen für Hinweise auswählen.
+- Alle Kontakte und Gruppen standardmäßig überwachen und ignorieren, wen Sie nicht verfolgen möchten.
 - Nachrichten und Antworten per Sprache oder Text senden.
 - Fotos und Screenshots vom Computer senden. Beim ersten Mal in einem Ordner fragt MomAI nach Ihrer Bestätigung.
 - Kontakten Spitznamen wie Mama, Schatz oder Chef geben.
@@ -17,20 +17,21 @@ Verbinden Sie WhatsApp mit MomAI, um Unterhaltungen zu verfolgen und zu antworte
 - "Gibt es neue WhatsApp-Nachrichten?"
 - "Antworte, dass ich das Mittagessen bestätige."
 - "Schick Jan das Foto, das ich ausgewählt habe."
-- "Füge Jan zu meinen prioritären Kontakten hinzu."
+- "Ignoriere Jans Nachrichten."
 
 ## Verbinden
 
 1. Öffnen Sie MomAI und klicken Sie auf das WhatsApp-Symbol.
 2. Öffnen Sie WhatsApp auf dem Handy und gehen Sie zu Verknüpfte Geräte > Gerät verknüpfen.
 3. Richten Sie die Kamera auf den QR-Code am Computerbildschirm.
-4. Wählen Sie die Kontakte und Gruppen aus, die Sie verfolgen möchten.
+4. Alle Kontakte und Gruppen werden standardmäßig überwacht; ignorieren Sie im Panel, wen Sie nicht verfolgen möchten.
 
 ## Datenschutz
 
-Die Verbindung geht von Ihrem Computer direkt zu WhatsApp, ohne Zwischenserver. Unterhaltungen und Kontaktliste bleiben auf Ihrem Computer. MomAI liest nur Nachrichten von Kontakten, die Sie freigegeben haben.
+Die Verbindung geht von Ihrem Computer direkt zu WhatsApp, ohne Zwischenserver. Unterhaltungen und Kontaktliste bleiben auf Ihrem Computer. Standardmäßig überwacht MomAI alle Ihre Kontakte und Gruppen; ignorieren Sie einzelne Kontakte im WhatsApp-Panel, um sie auszuschließen.
 
 ## Berechtigungen
 
 - **Netzwerk:** für die Verbindung mit WhatsApp.
-- **Dateien (Lesen):** zum Senden von Bildern und Screenshots, die Sie auswählen.
+- **Dateien (Lesen und Schreiben):** zum Speichern erhaltener Medien und zum Senden von Bildern und Screenshots, die Sie auswählen.
+- **Prozess:** um erhaltene Dokumente in der Standard-App zu öffnen.

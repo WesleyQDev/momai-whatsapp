@@ -1,10 +1,10 @@
 # MomAI WhatsApp
 
-Connect WhatsApp to MomAI to follow conversations and reply without picking up your phone. The extension only reads conversations from the contacts and groups you choose.
+Connect WhatsApp to MomAI to follow conversations and reply without picking up your phone. All contacts and groups are monitored by default — ignore the ones you don't want followed.
 
 ## What you can do
 
-- Choose priority contacts and groups for alerts.
+- Monitor all contacts and groups by default, and ignore specific ones you don't want followed.
 - Send messages and replies by voice or text.
 - Send photos and screenshots from your computer. The first time you use a folder, MomAI asks for confirmation.
 - Give contacts nicknames such as Mom, Love, or Boss.
@@ -17,23 +17,24 @@ Connect WhatsApp to MomAI to follow conversations and reply without picking up y
 - "Any new WhatsApp messages?"
 - "Reply that I confirm lunch."
 - "Send John the photo I indicated."
-- "Add John to my priority contacts."
+- "Ignore John's messages."
 
 ## How to connect
 
 1. Open MomAI and click the WhatsApp icon.
 2. On your phone, open WhatsApp and go to Linked devices > Link a device.
 3. Point the camera at the QR code on your computer screen.
-4. Choose the contacts and groups you want to follow.
+4. All contacts and groups are monitored by default; ignore any you don't want followed in the panel.
 
 ## Privacy
 
-The connection goes from your computer straight to WhatsApp, with no server in between. Conversations and the contact list stay on your computer. MomAI only reads messages from contacts you allowed.
+The connection goes from your computer straight to WhatsApp, with no server in between. Conversations and the contact list stay on your computer. By default, MomAI monitors all your contacts and groups; ignore specific contacts in the WhatsApp panel to exclude them.
 
 ## Permissions
 
 - **Network:** to connect to WhatsApp.
-- **Files (read):** to send images and screenshots you choose.
+- **Files (read/write):** to save received media and send images and screenshots you choose.
+- **Process:** to open received documents in your default app.
 
 ## Development
 

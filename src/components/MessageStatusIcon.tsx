@@ -1,4 +1,5 @@
 import React from 'react'
+import { useI18n } from '../hooks/useI18n'
 
 export interface MessageStatusIconProps {
   status?: number | string
@@ -19,6 +20,7 @@ export function MessageStatusIcon({
   className = '',
   colorClass = 'opacity-90'
 }: MessageStatusIconProps) {
+  const { t } = useI18n()
   const num = typeof status === 'number' ? status : Number(status)
   const isPending = num === 1 || status === 'pending'
   const isDelivered = num === 3 || status === 'delivered'
@@ -26,7 +28,7 @@ export function MessageStatusIcon({
 
   if (isPending) {
     return (
-      <span className={`shrink-0 inline-flex items-center ${className}`} title="Enviando">
+      <span className={`shrink-0 inline-flex items-center ${className}`} title={t('panel.status_sending')}>
         <svg
           className="w-3 h-3"
           viewBox="0 0 24 24"
@@ -35,7 +37,7 @@ export function MessageStatusIcon({
           strokeWidth="2"
           strokeLinecap="round"
           strokeLinejoin="round"
-          aria-label="Enviando"
+          aria-label={t('panel.status_sending')}
         >
           <circle cx="12" cy="12" r="10" />
           <polyline points="12 6 12 12 16 14" />
@@ -50,7 +52,7 @@ export function MessageStatusIcon({
         className={`shrink-0 inline-flex items-center text-[#53bdeb] opacity-100 ${className}`}
         style={{ color: '#53bdeb', opacity: 1 }}
         data-status="read"
-        title="Lida"
+        title={t('panel.status_read')}
       >
         <svg
           className="w-3.5 h-3.5"
@@ -60,7 +62,7 @@ export function MessageStatusIcon({
           strokeWidth="2"
           strokeLinecap="round"
           strokeLinejoin="round"
-          aria-label="Lida"
+          aria-label={t('panel.status_read')}
         >
           <polyline points="18 6 9 15 4 10" />
           <polyline points="22 10 13 19 11 17" />
@@ -73,7 +75,7 @@ export function MessageStatusIcon({
     return (
       <span
         className={`shrink-0 inline-flex items-center ${colorClass} ${className}`}
-        title="Entregue"
+        title={t('panel.status_delivered')}
       >
         <svg
           className="w-3.5 h-3.5"
@@ -83,7 +85,7 @@ export function MessageStatusIcon({
           strokeWidth="2"
           strokeLinecap="round"
           strokeLinejoin="round"
-          aria-label="Entregue"
+          aria-label={t('panel.status_delivered')}
         >
           <polyline points="18 6 9 15 4 10" />
           <polyline points="22 10 13 19 11 17" />
@@ -96,7 +98,7 @@ export function MessageStatusIcon({
   return (
     <span
       className={`shrink-0 inline-flex items-center ${colorClass} ${className}`}
-      title="Enviada"
+      title={t('panel.status_sent')}
     >
       <svg
         className="w-3.5 h-3.5"
@@ -106,7 +108,7 @@ export function MessageStatusIcon({
         strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"
-        aria-label="Enviada"
+        aria-label={t('panel.status_sent')}
       >
         <polyline points="20 6 9 17 4 12" />
       </svg>

@@ -1,10 +1,10 @@
 # MomAI WhatsApp
 
-Connectez WhatsApp à MomAI pour suivre les conversations et répondre sans prendre votre téléphone. L'extension ne lit que les conversations des contacts et des groupes que vous choisissez.
+Connectez WhatsApp à MomAI pour suivre les conversations et répondre sans prendre votre téléphone. Tous les contacts et groupes sont surveillés par défaut — ignorez ceux que vous ne voulez pas suivre.
 
 ## Ce que vous pouvez faire
 
-- Choisir des contacts et des groupes prioritaires pour les alertes.
+- Surveiller tous les contacts et groupes par défaut et ignorer ceux que vous ne voulez pas suivre.
 - Envoyer des messages et des réponses à la voix ou par texte.
 - Envoyer des photos et des captures d'écran de votre ordinateur. La première fois dans un dossier, MomAI demande votre confirmation.
 - Donner des surnoms aux contacts, comme Maman, Amour ou Chef.
@@ -17,20 +17,21 @@ Connectez WhatsApp à MomAI pour suivre les conversations et répondre sans pren
 - « Y a-t-il de nouveaux messages WhatsApp ? »
 - « Réponds que je confirme le déjeuner. »
 - « Envoie à Jean la photo que j'ai indiquée. »
-- « Ajoute Jean à mes contacts prioritaires. »
+- « Ignore les messages de Jean. »
 
 ## Connexion
 
 1. Ouvrez MomAI et cliquez sur l'icône WhatsApp.
 2. Sur votre téléphone, ouvrez WhatsApp et allez dans Appareils connectés > Connecter un appareil.
 3. Pointez la caméra vers le QR code sur l'écran de l'ordinateur.
-4. Choisissez les contacts et les groupes que vous voulez suivre.
+4. Tous les contacts et groupes sont surveillés par défaut ; ignorez dans le panneau ceux que vous ne voulez pas suivre.
 
 ## Confidentialité
 
-La connexion va de votre ordinateur directement à WhatsApp, sans serveur intermédiaire. Les conversations et la liste de contacts restent sur votre ordinateur. MomAI ne lit que les messages des contacts que vous avez autorisés.
+La connexion va de votre ordinateur directement à WhatsApp, sans serveur intermédiaire. Les conversations et la liste de contacts restent sur votre ordinateur. Par défaut, MomAI surveille tous vos contacts et groupes ; ignorez des contacts précis dans le panneau WhatsApp pour les exclure.
 
 ## Autorisations
 
 - **Réseau :** pour se connecter à WhatsApp.
-- **Fichiers (lecture) :** pour envoyer les images et les captures que vous choisissez.
+- **Fichiers (lecture et écriture) :** pour enregistrer les médias reçus et envoyer les images et captures que vous choisissez.
+- **Processus :** pour ouvrir les documents reçus dans l'application par défaut.

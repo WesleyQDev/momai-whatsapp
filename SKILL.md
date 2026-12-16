@@ -9,19 +9,24 @@ Você pode interagir com o WhatsApp do usuário através das tools abaixo.
 
 ### Tools Disponíveis (ver manifest.json como fonte)
 
-1. **send_message(contact, message, image?)** — Envia mensagem para contato ou grupo.
+1. **send_message(contact, message?, image?, documents?, images?, media?, document?, sticker?, gif?, quoted?)** — Envia mensagem para contato ou grupo; o texto é opcional quando há mídia. Aceita imagem única ou plural (`images`), documentos (`documents`/`document`), figurinha (`.webp`), GIF por URL e citação (`quoted`/`quotedMessage` como objeto com `id`, ou `quotedMessageId`) para responder citando outra mensagem.
 2. **send_voice_note(contact, text, ptt?)** — Sintetiza o texto em áudio usando o TTS da MomAI e envia como mensagem de voz para contato ou grupo.
 3. **list_contacts** — Lista contatos monitorados.
 4. **add_contact(contact)** / **remove_contact(contact)** — Gerencia monitoramento.
 5. **set_contact_name(contact, name)** — Nome personalizado (melhora contexto do LLM).
 6. **set_default_contact(contact)** / **get_default_contact** — Contato padrão das actions.
 7. **sync_contacts** — Re-sincroniza contatos do telefone.
-8. **get_wa_contacts(search?)** / **get_wa_groups(search?, page?, perPage?)** — Busca telefone/grupos.
+8. **get_wa_contacts(search?, page?, perPage?)** / **get_wa_groups(search?, page?, perPage?)** — Busca telefone/grupos (com paginação).
 9. **get_group_participants(groupJid)** — Participantes do grupo.
 10. **get_history** — Histórico recente. **get_stats** — Estatísticas.
 11. **get_avatars(jids)** - Fotos de perfil. **delete_message(jid)** - Limpa histórico local.
 12. **show_connection_qr** - Mostra no chat um card com o QR code de conexão.
 13. **get_presence(jids)** - Online e "visto por último" dos contatos. **get_group_presence(jid)** - Quantos participantes do grupo estão online. **get_presence_privacy** / **set_presence_privacy(feature, rule, contact?)** - Consulta e altera quem pode ver presença (Todos, Meus contatos, Exceto..., Ninguém).
+14. **get_conversation(jid, limit?)** - Histórico de mensagens de um contato ou grupo específico (padrão 100, máx. 200).
+15. **mark_conversation_read(jid)** - Marca as mensagens da conversa como lidas (limpa o aviso de nova mensagem).
+16. **get_unread** - Lista os JIDs com mensagens não lidas (bolinha de aviso ativa).
+17. **send_reaction(contact, messageId, emoji)** - Envia ou remove uma reação com emoji em uma mensagem.
+18. **open_document(filename)** - Abre um documento recebido no aplicativo padrão do computador (use o campo `document`/`documentName` do evento).
 
 ### Regras
 

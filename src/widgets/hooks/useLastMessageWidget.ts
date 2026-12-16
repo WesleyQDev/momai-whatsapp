@@ -6,6 +6,7 @@ import {
   type WidgetHistoryMessage
 } from '../services/widgetApi'
 import { mergeHistoryWithServer } from '../../utils/historySync'
+import { translateWidget } from '../unreadCustomization'
 import { useWidgetLiveMessages } from './useWidgetLiveMessages'
 import { useWidgetLiveSignal } from './useWidgetLiveSignal'
 
@@ -48,9 +49,10 @@ export function useLastMessageWidget(): LastMessageState {
         setState({ loading: false, error: '', last, avatar })
       } catch (err) {
         if (cancelled) return
+        console.error('[whatsapp/last-message-widget] load failed:', err)
         setState({
           loading: false,
-          error: err instanceof Error ? err.message : 'Load failed.',
+          error: translateWidget('widget.loadFailed'),
           last: null,
           avatar: null
         })

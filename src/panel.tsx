@@ -207,12 +207,13 @@ function VideoThumbnail({
   onOpen: () => void
   timestampOverlay?: React.ReactNode
 }) {
+  const { t } = useI18n()
   const containerClass =
     size === 'sm'
       ? 'w-20 h-20 rounded-[11px] drop-shadow-sm select-none pointer-events-auto hover:scale-105 transition-transform cursor-pointer'
       : 'w-40 h-40 sm:w-48 sm:h-48 rounded-[13px] drop-shadow-sm select-none pointer-events-auto hover:scale-[1.02] transition-transform cursor-pointer'
   return (
-    <div className="relative shrink-0 group/thumb" onClick={onOpen} title="Clique para ampliar o vídeo">
+    <div className="relative shrink-0 group/thumb" onClick={onOpen} title={t('panel.video_click')}>
       <video
         src={src}
         preload="metadata"
@@ -247,6 +248,7 @@ function GifThumbnail({
   onOpen: () => void
   timestampOverlay?: React.ReactNode
 }) {
+  const { t } = useI18n()
   const isVideo =
     src.endsWith('.mp4') ||
     src.includes('.mp4?') ||
@@ -258,7 +260,7 @@ function GifThumbnail({
       : 'w-44 h-44 sm:w-52 sm:h-52 rounded-[13px] drop-shadow-xs select-none pointer-events-auto hover:scale-[1.01] transition-transform cursor-pointer relative overflow-hidden bg-black/10'
 
   return (
-    <div className={containerClass} onClick={onOpen} title="Clique para ampliar o GIF">
+    <div className={containerClass} onClick={onOpen} title={t('panel.gif_click')}>
       {isVideo ? (
         <video
           src={src}
@@ -295,6 +297,7 @@ function StickerImg({
   src: string
   onOpen: () => void
 }) {
+  const { t } = useI18n()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     setFailed(false)
@@ -304,12 +307,12 @@ function StickerImg({
       <div
         className="w-28 h-28 sm:w-36 sm:h-36 flex flex-col items-center justify-center gap-1 rounded-xl bg-input/40 border border-border/40 select-none cursor-pointer hover:scale-105 transition-transform"
         onClick={onOpen}
-        title="Figurinha indisponível — clique para tentar ampliar"
+        title={t('panel.sticker_unavailable')}
       >
         <span className="text-4xl leading-none" aria-hidden="true">
           🏷️
         </span>
-        <span className="text-[10px] text-text-muted font-medium">Figurinha</span>
+        <span className="text-[10px] text-text-muted font-medium">{t('panel.sticker_label')}</span>
       </div>
     )
   }
@@ -321,7 +324,7 @@ function StickerImg({
       loading="lazy"
       onClick={onOpen}
       onError={() => setFailed(true)}
-      title="Clique para ampliar o sticker"
+      title={t('panel.sticker_click')}
     />
   )
 }
@@ -535,7 +538,7 @@ function OverlayImagePreview({
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onDoubleClick={handleDoubleClick}
-        title={zoom > 1 ? 'Arraste para mover ou dê duplo clique para resetar' : 'Role o mouse para dar zoom'}
+        title={zoom > 1 ? t('panel.zoom_drag_hint') : t('panel.zoom_wheel_hint')}
       >
         <img
           ref={imgRef}
@@ -1908,7 +1911,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
     try {
       const base = getApiBaseUrl()
       if (!base) {
-        setParticipantsError('Servidor da extensão não encontrado.')
+        setParticipantsError(t('panel.server_error'))
         return
       }
 
@@ -1928,14 +1931,14 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
       if (resData?.ok && Array.isArray(resData.participants)) {
         setParticipants(resData.participants)
       } else {
-        setParticipantsError(resData?.error || 'Erro ao carregar participantes.')
+        setParticipantsError(resData?.error || t('panel.load_participants_failed'))
       }
     } catch (err: any) {
-      setParticipantsError(err?.message || 'Erro ao carregar participantes.')
+      setParticipantsError(err?.message || t('panel.load_participants_failed'))
     } finally {
       setLoadingParticipants(false)
     }
-  }, [showParticipants, contactJid])
+  }, [showParticipants, contactJid, t])
 
   const handleSelectParticipant = useCallback(
     (p: Participant) => {
@@ -2830,7 +2833,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
           {(selectedImageUrl || selectedStickerUrl) && (
             <OverlayImagePreview
               src={selectedImageUrl || selectedStickerUrl || ''}
-              alt={selectedStickerUrl ? 'Sticker' : message && !isMediaPlaceholder(message) ? message : 'Foto'}
+              alt={selectedStickerUrl ? 'Sticker' : message && !isMediaPlaceholder(message) ? message : t('media.photo_alt')}
               contactName={contactName}
               caption={selectedImageUrl && message && !isMediaPlaceholder(message) ? message : null}
               onClose={() => {
@@ -2892,7 +2895,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
             className="flex shrink-0 items-center gap-3 px-4 py-3 border-b border-border/40 bg-sidebar/30 select-none cursor-move w-full min-w-0 overflow-hidden"
             onClick={handleHeaderClick}
             style={{ WebkitAppRegion: 'no-drag' } as any}
-            title={activeRecipient.isGroup ? 'Clique para ver os membros do grupo ou arraste para mover' : 'Arraste para mover a janela'}
+            title={activeRecipient.isGroup ? t('panel.group_header_hint') : t('panel.drag_window')}
           >
             <div className="flex items-center gap-3 flex-1 min-w-0 overflow-hidden">
               <div
@@ -2925,10 +2928,10 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                         handleReturnToGroup()
                       }}
                       className="text-[10px] text-accent hover:underline font-medium shrink-0 cursor-pointer"
-                      title="Voltar para a conversa em grupo"
+                      title={t('panel.back_to_group_title')}
                       style={{ WebkitAppRegion: 'no-drag' } as any}
                     >
-                      ← Voltar ao grupo
+                      {t('panel.back_to_group_button')}
                     </button>
                   )}
                 </div>
@@ -3142,8 +3145,11 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                               <div className="flex items-center gap-1.5">
                                 <span className="text-[11px] font-semibold text-accent truncate">
                                   {pinnedMessages.length > 1
-                                    ? `Mensagem fixada (${(pinnedIndex % pinnedMessages.length) + 1}/${pinnedMessages.length})`
-                                    : 'Mensagem fixada'}
+                                    ? t('panel.pinned_count', {
+                                        index: (pinnedIndex % pinnedMessages.length) + 1,
+                                        total: pinnedMessages.length
+                                      })
+                                    : t('page.pinned_toast')}
                                 </span>
                               </div>
                               <p className="text-[10px] text-text-muted truncate max-w-full">
@@ -3152,7 +3158,15 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                   return (
                                     m.text ||
                                     m.documentName ||
-                                    (m.image ? '📷 Foto' : m.video ? '🎥 Vídeo' : m.audio ? '🎙️ Áudio' : m.sticker ? 'Sticker' : 'Mensagem')
+                                    (m.image
+                                      ? t('media.photo')
+                                      : m.video
+                                        ? t('media.video')
+                                        : m.audio
+                                          ? t('media.audio')
+                                          : m.sticker
+                                            ? t('media.sticker')
+                                            : t('media.message'))
                                   )
                                 })()}
                               </p>
@@ -3265,8 +3279,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                         transition: 'opacity 0.15s ease'
                                       }}
                                       className="p-1 rounded-full bg-card/90 hover:bg-card text-text-muted hover:text-text border border-border/60 shadow-xs cursor-pointer shrink-0 self-center hover:scale-110 active:scale-95"
-                                      title="Reagir com emoji"
-                                      aria-label="Reagir com emoji"
+                                      title={t('panel.react_emoji')}
+                                      aria-label={t('panel.react_emoji')}
                                     >
                                       <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                         <circle cx="12" cy="12" r="10" />
@@ -3287,7 +3301,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                           ? 'bg-accent border-accent text-card'
                                           : 'border-border/60 bg-input/40 hover:border-accent/60'
                                         }`}
-                                      aria-label="Selecionar mensagem"
+                                      aria-label={t('panel.select_message')}
                                     >
                                       {selectedMessageTimestamps.includes(line.timestamp) && (
                                         <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
@@ -3363,7 +3377,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                               ? 'bg-black/30 hover:bg-black/50 text-white'
                                               : 'bg-card/80 hover:bg-card text-text border border-border/50'
                                             }`}
-                                          title="Opções da mensagem"
+                                          title={t('panel.message_options')}
                                         >
                                           <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                                             <polyline points="6 9 12 15 18 9" />
@@ -3540,7 +3554,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                             <div className="flex flex-col gap-1 max-w-full overflow-hidden">
                                               <VideoThumbnail
                                                 src={getVideoUrl(line.video)}
-                                                alt={line.text && !isMediaPlaceholder(line.text) ? line.text : 'Vídeo'}
+                                                alt={line.text && !isMediaPlaceholder(line.text) ? line.text : t('media.video_alt')}
                                                 timestampOverlay={timestampOverlayNode}
                                                 onOpen={() => setSelectedVideoUrl(getVideoUrl(line.video!))}
                                               />
@@ -3564,7 +3578,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                             <div className="flex flex-col gap-1 max-w-full overflow-hidden">
                                               <MediaThumbnail
                                                 src={getImageUrl(line.image)}
-                                                alt={line.text && !isMediaPlaceholder(line.text) ? line.text : 'Foto'}
+                                                alt={line.text && !isMediaPlaceholder(line.text) ? line.text : t('media.photo_alt')}
                                                 timestampOverlay={timestampOverlayNode}
                                                 onOpen={() => setSelectedImageUrl(getImageUrl(line.image!))}
                                               />
@@ -3602,7 +3616,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                               <span className="text-base" aria-hidden="true">
                                                 🏷️
                                               </span>
-                                              <span>Figurinha</span>
+                                              <span>{t('panel.sticker_label')}</span>
                                             </div>
                                           )
                                         }
@@ -3701,7 +3715,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                             })
                                           }}
                                           className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-card/95 border border-border/70 shadow-xs text-xs select-none backdrop-blur-xs cursor-pointer hover:scale-105 transition-transform"
-                                          title="Reações"
+                                          title={t('panel.reactions')}
                                         >
                                           {Array.from(new Set(line.reactions.map((r) => r.text)))
                                             .slice(0, 3)
@@ -3735,8 +3749,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                         transition: 'opacity 0.15s ease'
                                       }}
                                       className="p-1.5 rounded-full bg-card/85 hover:bg-card text-text-muted hover:text-text border border-border/50 shadow-xs cursor-pointer shrink-0 self-center hover:scale-110 active:scale-95"
-                                      title="Reagir com emoji"
-                                      aria-label="Reagir com emoji"
+                                      title={t('panel.react_emoji')}
+                                      aria-label={t('panel.react_emoji')}
                                     >
                                       <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                         <circle cx="12" cy="12" r="10" />
@@ -3755,8 +3769,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                         <div className="h-44 rounded-xl bg-input/20 border border-border/25 p-4 flex items-center justify-center select-none">
                           <p className="text-xs text-text-muted/60 font-normal">
                             {activeRecipient.fromGroupJid && !activeRecipient.isGroup
-                              ? `Inicie uma conversa direta com ${activeRecipient.name}`
-                              : 'Nenhuma mensagem recente'}
+                              ? t('panel.start_direct', { name: activeRecipient.name })
+                              : t('panel.no_recent')}
                           </p>
                         </div>
                       )}
@@ -3835,7 +3849,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                       ) : (
                         <div className="min-h-[4.5rem] rounded-lg bg-input/40 border border-border/30 p-3 flex items-center justify-center select-none">
                           <p className="text-xs text-text-muted/60 font-normal">
-                            Nenhuma mensagem recente
+                            {t('panel.no_recent')}
                           </p>
                         </div>
                       )
@@ -3891,7 +3905,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                       ? 'bg-accent border-accent text-card'
                                       : 'border-border/60 bg-input/40 hover:border-accent/60'
                                     }`}
-                                  aria-label="Selecionar mensagem"
+                                  aria-label={t('panel.select_message')}
                                 >
                                   {selectedMessageTimestamps.includes(line.timestamp) && (
                                     <svg
@@ -3951,8 +3965,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                       transition: 'opacity 0.15s ease'
                                     }}
                                     className="absolute top-1 right-1 p-0.5 rounded-full z-20 cursor-pointer shadow-xs bg-card/90 hover:bg-card text-text border border-border/50"
-                                    title="Opções da mensagem"
-                                    aria-label="Opções da mensagem"
+                                    title={t('panel.message_options')}
+                                    aria-label={t('panel.message_options')}
                                   >
                                     <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                                       <polyline points="6 9 12 15 18 9" />
@@ -4037,7 +4051,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                       alt={
                                         line.text && !isMediaPlaceholder(line.text)
                                           ? line.text
-                                          : 'Vídeo'
+                                          : t('media.video_alt')
                                       }
                                       onOpen={() => {
                                         notifyConversationRead()
@@ -4065,7 +4079,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                       alt={
                                         line.text && !isMediaPlaceholder(line.text)
                                           ? line.text
-                                          : 'Foto'
+                                          : t('media.photo_alt')
                                       }
                                       onOpen={() => {
                                         notifyConversationRead()
@@ -4107,7 +4121,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                       <span className="text-base" aria-hidden="true">
                                         🏷️
                                       </span>
-                                      <span>Figurinha</span>
+                                      <span>{t('panel.sticker_label')}</span>
                                     </div>
                                   )}
 
@@ -4156,7 +4170,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                       })
                                     }}
                                     className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-card/95 border border-border/70 shadow-xs text-xs select-none backdrop-blur-xs cursor-pointer hover:scale-105 transition-transform"
-                                    title="Reações"
+                                    title={t('panel.reactions')}
                                   >
                                     {Array.from(new Set(line.reactions.map((r) => r.text)))
                                       .slice(0, 3)
@@ -4190,8 +4204,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                     transition: 'opacity 0.15s ease'
                                   }}
                                   className="p-1.5 rounded-full bg-card/85 hover:bg-card text-text-muted hover:text-text border border-border/50 shadow-xs cursor-pointer shrink-0 self-center hover:scale-110 active:scale-95"
-                                  title="Reagir com emoji"
-                                  aria-label="Reagir com emoji"
+                                  title={t('panel.react_emoji')}
+                                  aria-label={t('panel.react_emoji')}
                                 >
                                   <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                     <circle cx="12" cy="12" r="10" />
@@ -4208,7 +4222,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                     ) : (
                       <div className="min-h-[4.5rem] rounded-lg bg-input/40 border border-border/30 p-3 flex items-center justify-center select-none">
                         <p className="text-xs text-text-muted/60 font-normal">
-                          Nenhuma mensagem recente
+                          {t('panel.no_recent')}
                         </p>
                       </div>
                     )
@@ -4237,7 +4251,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                         <div className="flex items-center gap-2 min-w-0 flex-1">
                           <img
                             src={imgSrc}
-                            alt={`Imagem ${index + 1}`}
+                            alt={t('panel.image_number', { index: index + 1 })}
                             className="w-10 h-10 object-cover rounded-md border border-border shadow-sm shrink-0 cursor-pointer hover:opacity-80 transition-opacity"
                             onClick={() => setSelectedImageUrl(imgSrc)}
                             title={t('panel.photo_click')}
@@ -4245,11 +4259,11 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                           <div className="flex-1 min-w-0">
                             <p className="text-xs font-semibold text-text truncate">
                               {pastedImages.length > 1
-                                ? `Imagem ${index + 1} de ${pastedImages.length}`
-                                : 'Imagem pronta para envio'}
+                                ? t('panel.image_ready_multi', { index: index + 1, total: pastedImages.length })
+                                : t('panel.image_ready')}
                             </p>
                             <p className="text-[10px] text-text-muted truncate">
-                              Adicione legenda opcional ou envie
+                              {t('panel.image_optional_caption')}
                             </p>
                           </div>
                         </div>
@@ -4257,8 +4271,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                           type="button"
                           onClick={() => setPastedImages((prev) => prev.filter((_, i) => i !== index))}
                           className="p-1 rounded-md text-text-muted hover:text-text hover:bg-card border border-transparent hover:border-border transition-all cursor-pointer shrink-0 self-start"
-                          title="Remover imagem"
-                          aria-label="Remover imagem"
+                          title={t('panel.remove_image')}
+                          aria-label={t('panel.remove_image')}
                         >
                           <XMarkIcon className="w-3.5 h-3.5" />
                         </button>
@@ -4279,7 +4293,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                               {doc.name}
                             </p>
                             <p className="text-[10px] text-text-muted truncate">
-                              {formatFileSize(doc.size) || 'Documento pronto para envio'}
+                              {formatFileSize(doc.size) || t('panel.doc_ready')}
                             </p>
                           </div>
                         </div>
@@ -4287,8 +4301,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                           type="button"
                           onClick={() => setAttachedDocuments((prev) => prev.filter((_, i) => i !== index))}
                           className="p-1 rounded-md text-text-muted hover:text-text hover:bg-card border border-transparent hover:border-border transition-all cursor-pointer shrink-0 self-start"
-                          title="Remover documento"
-                          aria-label="Remover documento"
+                          title={t('panel.remove_document')}
+                          aria-label={t('panel.remove_document')}
                         >
                           <XMarkIcon className="w-3.5 h-3.5" />
                         </button>
@@ -4314,14 +4328,14 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                           replyingTo.documentName ||
                           replyingTo.document ||
                           (replyingTo.audio
-                            ? '🎙️ Áudio'
+                            ? t('media.audio')
                             : replyingTo.image
-                              ? '📷 Foto'
+                              ? t('media.photo')
                               : replyingTo.video
-                                ? '🎥 Vídeo'
+                                ? t('media.video')
                                 : replyingTo.sticker
-                                  ? '🏷️ Figurinha'
-                                  : 'Mensagem')}
+                                  ? t('media.sticker')
+                                  : t('media.message'))}
                       </p>
                     </div>
 
@@ -4366,7 +4380,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                       type="button"
                       onClick={() => setSendError('')}
                       className="text-text-muted hover:text-text text-xs shrink-0 cursor-pointer"
-                      aria-label="Fechar erro"
+                      aria-label={t('panel.close_error')}
                     >
                       ✕
                     </button>
@@ -4741,7 +4755,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                   ''
                 if (textToCopy) {
                   await copyTextToClipboard(textToCopy)
-                  showToast('Copiado para a área de transferência')
+                  showToast(t('page.copied_clipboard'))
                 }
               }
             },
@@ -4793,7 +4807,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                 if (textToForward) {
                   writePendingShare(textToForward, 'whatsapp')
                   await copyTextToClipboard(textToForward)
-                  showToast('Pronto para encaminhar')
+                  showToast(t('page.ready_to_forward'))
                 }
               }
             },
@@ -4810,8 +4824,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                 togglePinMessage(messageContextMenu.message.timestamp)
                 showToast(
                   pinnedMessageTimestamps.includes(messageContextMenu.message.timestamp)
-                    ? 'Mensagem desafixada'
-                    : 'Mensagem fixada'
+                    ? t('page.unpinned_toast')
+                    : t('page.pinned_toast')
                 )
               }
             },
@@ -4835,8 +4849,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                 toggleStarMessage(messageContextMenu.message.timestamp)
                 showToast(
                   starredMessageTimestamps.includes(messageContextMenu.message.timestamp)
-                    ? 'Removida dos favoritos'
-                    : 'Adicionada aos favoritos'
+                    ? t('panel.favorite_removed')
+                    : t('panel.favorite_added')
                 )
               }
             },
@@ -4958,7 +4972,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
           items={[
             {
               id: 'direct-message',
-              label: 'Enviar mensagem direta',
+              label: t('panel.send_direct'),
               icon: (
                 <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
