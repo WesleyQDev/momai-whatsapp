@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useI18n } from '../hooks/useI18n'
 
 interface MonitoringDropdownProps {
@@ -10,12 +10,58 @@ interface MonitoringDropdownProps {
 export default function MonitoringDropdown({ id, monitoring, onToggle }: MonitoringDropdownProps) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
+  const menuId = useId()
+  const rootRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+
+  const closeMenu = (restoreFocus: boolean) => {
+    setOpen(false)
+    if (restoreFocus) triggerRef.current?.focus()
+  }
+
+  // Menu semantics (UI-18): focus the first item on open, close on Escape
+  // (returning focus to the trigger) and on outside click.
+  useEffect(() => {
+    if (!open) return
+    menuRef.current?.querySelector<HTMLElement>('button')?.focus()
+
+    const handleMouseDown = (event: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+        setOpen(false)
+      }
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setOpen(false)
+        triggerRef.current?.focus()
+      }
+    }
+
+    document.addEventListener('mousedown', handleMouseDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [open])
+
+  const handleSelect = (selectedMonitoring: boolean) => {
+    if (selectedMonitoring !== monitoring) onToggle(id)
+    closeMenu(true)
+  }
 
   return (
-    <div className="relative" onClick={(e) => e.stopPropagation()}>
+    <div ref={rootRef} className="relative" onClick={(e) => e.stopPropagation()}>
       <button
+        ref={triggerRef}
+        type="button"
         onClick={() => setOpen((prev) => !prev)}
-        className={`py-1.5 px-3 rounded-full border border-border bg-card hover:bg-input text-text transition-all flex items-center gap-2 group ${
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={menuId}
+        className={`py-1.5 px-3 rounded-full border border-border bg-card hover:bg-input text-text transition-all flex items-center gap-2 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${
           open ? 'bg-input' : ''
         }`}
         title={monitoring ? t('page.monitored') : t('page.ignored')}
@@ -30,7 +76,7 @@ export default function MonitoringDropdown({ id, monitoring, onToggle }: Monitor
             strokeWidth="2"
             strokeLinecap="round"
             strokeLinejoin="round"
-            className="text-black"
+            className="text-text"
           >
             <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
             <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
@@ -70,13 +116,18 @@ export default function MonitoringDropdown({ id, monitoring, onToggle }: Monitor
       </button>
 
       {open && (
-        <div className="absolute top-full mt-2 right-0 w-40 rounded-xl border border-border bg-card shadow-2xl z-[100] py-1.5 overflow-hidden animate-in fade-in zoom-in duration-200">
+        <div
+          ref={menuRef}
+          id={menuId}
+          role="menu"
+          className="absolute top-full mt-2 right-0 w-40 rounded-xl border border-border bg-card shadow-2xl z-[100] py-1.5 overflow-hidden animate-in fade-in zoom-in duration-200"
+        >
           <button
-            onClick={() => {
-              if (!monitoring) onToggle(id)
-              setOpen(false)
-            }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs transition-colors ${
+            type="button"
+            role="menuitemradio"
+            aria-checked={monitoring}
+            onClick={() => handleSelect(true)}
+            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 ${
               monitoring
                 ? 'bg-input text-text'
                 : 'text-text-muted hover:bg-input hover:text-text'
@@ -91,7 +142,7 @@ export default function MonitoringDropdown({ id, monitoring, onToggle }: Monitor
               strokeWidth="2"
               strokeLinecap="round"
               strokeLinejoin="round"
-              className="text-black"
+              className="text-text"
             >
               <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
               <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
@@ -99,11 +150,11 @@ export default function MonitoringDropdown({ id, monitoring, onToggle }: Monitor
             {t('page.monitored')}
           </button>
           <button
-            onClick={() => {
-              if (monitoring) onToggle(id)
-              setOpen(false)
-            }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs transition-colors ${
+            type="button"
+            role="menuitemradio"
+            aria-checked={!monitoring}
+            onClick={() => handleSelect(false)}
+            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 ${
               !monitoring
                 ? 'bg-input text-text'
                 : 'text-text-muted hover:bg-input hover:text-text'

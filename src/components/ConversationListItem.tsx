@@ -152,7 +152,7 @@ export default function ConversationListItem({
           onOpen()
         }
       }}
-      className={`wa-conversation-item group relative px-4 py-3 border-b border-white/5 last:border-0 cursor-pointer focus:outline-none transition-colors ${
+      className={`wa-conversation-item group relative px-4 py-3 border-b border-white/5 last:border-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 transition-colors ${
         isSelected ? 'bg-accent/15 ring-1 ring-accent/30' : ''
       }`}
       title={t('page.view_conversation')}
@@ -162,7 +162,7 @@ export default function ConversationListItem({
           <ContactAvatar src={avatarSrc} name={avatarName} id={jid} />
           {presence?.online === true && (
             <span
-              className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-card"
+              className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-success ring-2 ring-card"
               title={t('panel.presence_online')}
               aria-label={t('panel.presence_online')}
             />

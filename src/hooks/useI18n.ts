@@ -26,7 +26,7 @@ const dictionaries: Record<string, Record<string, unknown>> = {
 
 const DEFAULT_LOCALE = 'pt-BR'
 
-function normalizeLocale(value?: string | null): string {
+export function normalizeLocale(value?: string | null): string {
   if (!value || typeof value !== 'string') return DEFAULT_LOCALE
   if (value in dictionaries) return value
   if (value === 'en') return 'en-US'
@@ -41,7 +41,7 @@ function normalizeLocale(value?: string | null): string {
   return DEFAULT_LOCALE
 }
 
-function getNestedValue(obj: unknown, path: string): string | undefined {
+export function getNestedValue(obj: unknown, path: string): string | undefined {
   if (!path || typeof path !== 'string') return undefined
   const parts = path.split('.')
   let current: unknown = obj
@@ -52,27 +52,50 @@ function getNestedValue(obj: unknown, path: string): string | undefined {
   return typeof current === 'string' ? current : undefined
 }
 
+/** Host locale via the SDK bridge — the primary source promised above. */
+export function getSdkLocale(): string | null {
+  try {
+    const value = (sdk as any)?.i18n?.getLocale?.()
+    return typeof value === 'string' && value ? value : null
+  } catch {
+    return null
+  }
+}
+
+function readGlobalLocale(): string | null {
+  try {
+    const value = (window as any).__MOMAI_LOCALE__ || localStorage.getItem('momai_locale')
+    return typeof value === 'string' && value ? value : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Single locale resolution shared by the hook and synchronous consumers
+ * (widget customization): SDK first, host globals/storage as fallback,
+ * always normalized to a bundled dictionary.
+ */
+export function resolveLocale(): string {
+  return normalizeLocale(getSdkLocale() || readGlobalLocale())
+}
+
 export function useI18n() {
-  const [locale, setLocaleState] = useState<string>(() => {
-    try {
-      return normalizeLocale(
-        (window as any).__MOMAI_LOCALE__ || localStorage.getItem('momai_locale')
-      )
-    } catch {
-      return DEFAULT_LOCALE
-    }
-  })
+  const [locale, setLocaleState] = useState<string>(() => resolveLocale())
 
   useEffect(() => {
     const handler = (event: Event) => {
       const customEvent = event as CustomEvent<{ locale: string }>
-      const newLocale =
-        customEvent?.detail?.locale ||
-        (window as any).__MOMAI_LOCALE__ ||
-        localStorage.getItem('momai_locale') ||
-        DEFAULT_LOCALE
-      setLocaleState(normalizeLocale(newLocale))
+      const detailLocale = customEvent?.detail?.locale
+      setLocaleState(detailLocale ? normalizeLocale(detailLocale) : resolveLocale())
     }
+
+    // The SDK bridge may only answer after the first render; re-resolve once
+    // on mount so a late host locale still wins over the globals fallback.
+    setLocaleState((prev) => {
+      const next = resolveLocale()
+      return next === prev ? prev : next
+    })
 
     window.addEventListener('momai:locale-changed', handler)
 

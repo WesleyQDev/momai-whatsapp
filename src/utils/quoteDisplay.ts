@@ -2,7 +2,12 @@
 // no padrão do WhatsApp Web: em cima o nome de quem enviou a mensagem
 // citada ("Você" quando é sua), abaixo o texto citado.
 
-/** Rosa do nome "Você" no balão de saída, como no WhatsApp Web. */
+/**
+ * Rosa do nome "Você" na citação, como no WhatsApp Web. Exceção de marca
+ * documentada (como os verdes do balão em `chatBubble.ts` e o fundo branco
+ * do QR): o rosa identifica a autoria própria dentro do balão em qualquer
+ * tema, inclusive monocromático, e não tem equivalente nos tokens de tema.
+ */
 export const WHATSAPP_QUOTE_SELF_COLOR_OUTGOING = '#ff5b8f'
 /** Rosa do nome "Você" no balão de entrada, como no WhatsApp Web. */
 export const WHATSAPP_QUOTE_SELF_COLOR_INCOMING = '#ff5b8f'

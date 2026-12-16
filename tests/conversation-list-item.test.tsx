@@ -102,9 +102,9 @@ describe('ConversationListItem', () => {
     expect(deleteBtn).toBeUndefined()
   })
 
-  it('renders the monitored bell icon in black', async () => {
+  it('renders the monitored bell icon with the theme text color', async () => {
     const view = await renderItem({ monitoring: true })
-    const monitoredSvg = view.querySelector('svg.text-black')
+    const monitoredSvg = view.querySelector('svg.text-text')
     expect(monitoredSvg).not.toBeNull()
   })
 

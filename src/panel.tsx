@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback, useMemo, Fragment } from 'react'
+import { createPortal } from 'react-dom'
 import {
   XMarkIcon,
   MicrophoneIcon,
@@ -81,6 +82,19 @@ const formatFileSize = (bytes?: number): string => {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+/**
+ * Portal target for overlays: the host overlay root when available so the
+ * popup stays inside the overlay tree (scaled/transformed with it), falling
+ * back to `document.body` on hosts without the surface.
+ */
+function resolveOverlayRoot(): HTMLElement {
+  try {
+    const root = (sdk as any)?.ui?.overlayRoot?.()
+    if (root instanceof Element) return root as HTMLElement
+  } catch {}
+  return document.body
+}
+
 type MediaItem = {
   key: string
   kind: 'image' | 'document'
@@ -109,11 +123,25 @@ function OverlayImagePreview({
   const panStartRef = useRef({ x: 0, y: 0, panX: 0, panY: 0 })
   const containerRef = useRef<HTMLDivElement>(null)
   const imgRef = useRef<HTMLImageElement>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     setZoom(1)
     setPan({ x: 0, y: 0 })
   }, [src])
+
+  // Dialog focus management: move focus into the preview on open and give
+  // it back to the invoking thumbnail on close (Escape is handled by the
+  // panel-level shortcut).
+  useEffect(() => {
+    const previouslyFocused = document.activeElement
+    rootRef.current?.focus({ preventScroll: true })
+    return () => {
+      if (previouslyFocused instanceof HTMLElement && document.contains(previouslyFocused)) {
+        previouslyFocused.focus({ preventScroll: true })
+      }
+    }
+  }, [])
 
   const clampPan = (newX: number, newY: number, currentZoom: number) => {
     if (currentZoom <= 1) return { x: 0, y: 0 }
@@ -198,8 +226,47 @@ function OverlayImagePreview({
     setPan({ x: 0, y: 0 })
   }
 
+  const stepZoom = (factor: number) => {
+    setZoom((prev) => {
+      const next = Math.min(6, Math.max(1, prev * factor))
+      if (next <= 1) {
+        setPan({ x: 0, y: 0 })
+        return 1
+      }
+      setPan((prevPan) => clampPan(prevPan.x, prevPan.y, next))
+      return next
+    })
+  }
+
+  // Keyboard zoom/pan on the focusable media area: +/− step the zoom, 0
+  // resets, arrows pan while zoomed in.
+  const handlePreviewKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === '+' || e.key === '=') {
+      e.preventDefault()
+      stepZoom(1.25)
+    } else if (e.key === '-' || e.key === '_') {
+      e.preventDefault()
+      stepZoom(0.8)
+    } else if (e.key === '0') {
+      e.preventDefault()
+      setZoom(1)
+      setPan({ x: 0, y: 0 })
+    } else if (zoom > 1 && e.key.startsWith('Arrow')) {
+      e.preventDefault()
+      const step = 40
+      const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
+      const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
+      setPan((prev) => clampPan(prev.x + dx, prev.y + dy, zoom))
+    }
+  }
+
   return (
     <div
+      ref={rootRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label={contactName || alt}
       className="absolute inset-0 z-30 flex flex-col bg-card animate-in fade-in duration-200 select-none overflow-hidden"
       style={{ WebkitAppRegion: 'no-drag' } as any}
       onClick={(e) => e.stopPropagation()}
@@ -228,16 +295,16 @@ function OverlayImagePreview({
           </span>
           <svg
             viewBox="0 0 24 24"
-            className="w-3.5 h-3.5 shrink-0"
+            className="w-3.5 h-3.5 shrink-0 text-success"
             fill="none"
-            stroke="#25D366"
+            stroke="currentColor"
             strokeWidth="1.4"
             aria-hidden
           >
             <path d="M12 2.5C6.753 2.5 2.5 6.753 2.5 12c0 1.7.446 3.296 1.226 4.684L2.5 21.5l4.916-1.29A9.45 9.45 0 0 0 12 21.5c5.247 0 9.5-4.253 9.5-9.5S17.247 2.5 12 2.5z" />
             <path
               d="M16.3 14.66c-.2.56-1.18 1.08-1.64 1.12-.42.04-.96.2-2.78-.52-2.32-.92-3.78-3.28-3.9-3.44-.12-.16-.94-1.24-.94-2.36 0-1.12.58-1.68.8-1.9.2-.22.44-.28.6-.28h.46c.14 0 .34.04.52.48l.92 2.24c.08.2.12.4.02.64-.08.16-.18.36-.3.48-.12.12-.24.26-.1.48.52.88 1.16 1.56 2.06 2.08.22.14.38.08.54-.08.14-.16.66-.76.84-1 .18-.24.36-.2.64-.1.26.1 1.68.8 1.96.94.28.14.48.2.54.32.08.12.08.68-.14 1.28z"
-              fill="#25D366"
+              fill="currentColor"
               stroke="none"
             />
           </svg>
@@ -261,6 +328,9 @@ function OverlayImagePreview({
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onDoubleClick={handleDoubleClick}
+        onKeyDown={handlePreviewKeyDown}
+        tabIndex={0}
+        aria-label={alt}
         title={zoom > 1 ? t('panel.zoom_drag_hint') : t('panel.zoom_wheel_hint')}
       >
         <img
@@ -859,6 +929,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   const [selectedStickerUrl, setSelectedStickerUrl] = useState<string | null>(null)
   const [selectedImageUrl, setSelectedImageUrl] = useState<string | null>(null)
   const [selectedVideoUrl, setSelectedVideoUrl] = useState<string | null>(null)
+  const videoPreviewRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!selectedImageUrl && !selectedStickerUrl && !selectedVideoUrl) return
@@ -873,6 +944,18 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
     window.addEventListener('keydown', handleKeyDown, true)
     return () => window.removeEventListener('keydown', handleKeyDown, true)
   }, [selectedImageUrl, selectedStickerUrl, selectedVideoUrl])
+
+  // Move focus into the video preview dialog on open and restore it on close.
+  useEffect(() => {
+    if (!selectedVideoUrl) return
+    const previouslyFocused = document.activeElement
+    videoPreviewRef.current?.focus({ preventScroll: true })
+    return () => {
+      if (previouslyFocused instanceof HTMLElement && document.contains(previouslyFocused)) {
+        previouslyFocused.focus({ preventScroll: true })
+      }
+    }
+  }, [selectedVideoUrl])
 
   const { openDocument, openingFile, docError } = useOpenDocument()
 
@@ -1253,6 +1336,50 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<{
     messages: HistoryLine[]
   } | null>(null)
+
+  // Delete confirmation dialog (UI-07): focus the safe action (Cancel) on
+  // open, trap Tab inside, close on Escape and restore focus on close.
+  const deleteDialogRef = useRef<HTMLDivElement>(null)
+  const deleteCancelButtonRef = useRef<HTMLButtonElement>(null)
+  const deleteReturnFocusRef = useRef<Element | null>(null)
+
+  useEffect(() => {
+    if (!deleteConfirmTarget) return
+    deleteReturnFocusRef.current = document.activeElement
+    deleteCancelButtonRef.current?.focus({ preventScroll: true })
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        setDeleteConfirmTarget(null)
+        return
+      }
+      if (e.key === 'Tab' && deleteDialogRef.current) {
+        const focusables = Array.from(
+          deleteDialogRef.current.querySelectorAll<HTMLElement>('button:not([disabled])')
+        )
+        if (focusables.length === 0) return
+        const first = focusables[0]
+        const last = focusables[focusables.length - 1]
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault()
+          last.focus()
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault()
+          first.focus()
+        }
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+      const previouslyFocused = deleteReturnFocusRef.current
+      if (previouslyFocused instanceof HTMLElement && document.contains(previouslyFocused)) {
+        previouslyFocused.focus({ preventScroll: true })
+      }
+    }
+  }, [deleteConfirmTarget])
 
   const handleDeleteMessages = useCallback(
     async (messagesToDelete: HistoryLine[], deleteForEveryone: boolean) => {
@@ -2674,6 +2801,11 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
 
           {selectedVideoUrl && (
             <div
+              ref={videoPreviewRef}
+              tabIndex={-1}
+              role="dialog"
+              aria-modal="true"
+              aria-label={contactName}
               className="absolute inset-0 z-30 flex flex-col bg-card animate-in fade-in duration-200 select-none overflow-hidden"
               style={{ WebkitAppRegion: 'no-drag' } as any}
               onClick={(e) => e.stopPropagation()}
@@ -2727,8 +2859,10 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
             title={activeRecipient.isGroup ? t('panel.group_header_hint') : t('panel.drag_window')}
           >
             <div className="flex items-center gap-3 flex-1 min-w-0 overflow-hidden">
-              <div
-                className="shrink-0 cursor-pointer"
+              <button
+                type="button"
+                className="shrink-0 cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+                aria-expanded={activeRecipient.isGroup ? showParticipants : undefined}
                 onClick={(e) => {
                   e.stopPropagation()
                   if (activeRecipient.isGroup) {
@@ -2744,7 +2878,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                   preservePreviousSrc
                   variant="panel"
                 />
-              </div>
+              </button>
 
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
@@ -2793,16 +2927,16 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                   )}
                   <svg
                     viewBox="0 0 24 24"
-                    className="w-3.5 h-3.5 shrink-0"
+                    className="w-3.5 h-3.5 shrink-0 text-success"
                     fill="none"
-                    stroke="#25D366"
+                    stroke="currentColor"
                     strokeWidth="1.4"
                     aria-hidden
                   >
                     <path d="M12 2.5C6.753 2.5 2.5 6.753 2.5 12c0 1.7.446 3.296 1.226 4.684L2.5 21.5l4.916-1.29A9.45 9.45 0 0 0 12 21.5c5.247 0 9.5-4.253 9.5-9.5S17.247 2.5 12 2.5z" />
                     <path
                       d="M16.3 14.66c-.2.56-1.18 1.08-1.64 1.12-.42.04-.96.2-2.78-.52-2.32-.92-3.78-3.28-3.9-3.44-.12-.16-.94-1.24-.94-2.36 0-1.12.58-1.68.8-1.9.2-.22.44-.28.6-.28h.46c.14 0 .34.04.52.48l.92 2.24c.08.2.12.4.02.64-.08.16-.18.36-.3.48-.12.12-.24.26-.1.48.52.88 1.16 1.56 2.06 2.08.22.14.38.08.54-.08.14-.16.66-.76.84-1 .18-.24.36-.2.64-.1.26.1 1.68.8 1.96.94.28.14.48.2.54.32.08.12.08.68-.14 1.28z"
-                      fill="#25D366"
+                      fill="currentColor"
                       stroke="none"
                     />
                   </svg>
@@ -2897,7 +3031,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                           />
                           {groupPresenceByJid[p.id]?.online === true && (
                             <span
-                              className="absolute bottom-0 right-0 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-card"
+                              className="absolute bottom-0 right-0 w-2 h-2 rounded-full bg-success ring-2 ring-card"
                               title={t('panel.presence_online')}
                               aria-label={t('panel.presence_online')}
                             />
@@ -4032,16 +4166,21 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
         />
       )}
 
-      {deleteConfirmTarget && (
-        <div
-          className="fixed inset-0 flex items-center justify-center z-50 p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-150"
-          onClick={() => setDeleteConfirmTarget(null)}
-        >
+      {deleteConfirmTarget &&
+        createPortal(
           <div
-            className="rounded-3xl bg-card border border-border/60 p-6 flex flex-col items-center text-center max-w-[280px] w-full shadow-2xl space-y-3.5 select-none animate-in zoom-in-95 duration-150"
-            onClick={(e) => e.stopPropagation()}
+            className="absolute inset-0 flex items-center justify-center z-50 p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-150"
+            onClick={() => setDeleteConfirmTarget(null)}
           >
-            <h3 className="text-base font-bold text-text leading-snug">
+            <div
+              ref={deleteDialogRef}
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="wa-delete-confirm-title"
+              className="rounded-3xl bg-card border border-border/60 p-6 flex flex-col items-center text-center max-w-[280px] w-full shadow-2xl space-y-3.5 select-none animate-in zoom-in-95 duration-150"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h3 id="wa-delete-confirm-title" className="text-base font-bold text-text leading-snug">
               {deleteConfirmTarget.messages.length > 1
                 ? t('page.delete_confirm_multiple', {
                   count: deleteConfirmTarget.messages.length,
@@ -4057,7 +4196,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                 <button
                   type="button"
                   onClick={() => handleDeleteMessages(deleteConfirmTarget.messages, true)}
-                  className="w-full py-2.5 px-4 rounded-full border border-border/50 text-error hover:bg-error/15 font-semibold text-xs tracking-wide transition-colors cursor-pointer"
+                  className="w-full py-2.5 px-4 rounded-full border border-border/50 text-error hover:bg-error/15 font-semibold text-xs tracking-wide transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
                 >
                   {t('page.delete_for_everyone', { defaultValue: 'Apagar para todos' })}
                 </button>
@@ -4066,22 +4205,24 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
               <button
                 type="button"
                 onClick={() => handleDeleteMessages(deleteConfirmTarget.messages, false)}
-                className="w-full py-2.5 px-4 rounded-full border border-border/50 text-accent hover:bg-accent/15 font-semibold text-xs tracking-wide transition-colors cursor-pointer"
+                className="w-full py-2.5 px-4 rounded-full border border-border/50 text-accent hover:bg-accent/15 font-semibold text-xs tracking-wide transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
               >
                 {t('page.delete_for_me', { defaultValue: 'Apagar para mim' })}
               </button>
 
               <button
+                ref={deleteCancelButtonRef}
                 type="button"
                 onClick={() => setDeleteConfirmTarget(null)}
-                className="text-accent hover:text-accent/80 font-semibold text-xs pt-1 transition-colors cursor-pointer"
+                className="text-accent hover:text-accent/80 font-semibold text-xs pt-1 transition-colors cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
               >
                 {t('page.cancel', { defaultValue: 'Cancelar' })}
               </button>
             </div>
           </div>
-        </div>
-      )}
+          </div>,
+          resolveOverlayRoot()
+        )}
       {reactionPicker && (
         <ReactionPicker
           x={reactionPicker.x}
