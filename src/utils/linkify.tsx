@@ -1,6 +1,10 @@
 import React, { type ReactNode } from 'react'
 
-const URL_PATTERN = /(https?:\/\/[^\s<]+[^<.,:;"')\]\s]|www\.[^\s<]+[^<.,:;"')\]\s])/i
+// Single source for the URL pattern: the split regex and the per-part test
+// below derive from the same expression so they can never drift apart.
+const URL_SOURCE = String.raw`https?:\/\/[^\s<]+[^<.,:;"')\]\s]|www\.[^\s<]+[^<.,:;"')\]\s]`
+const URL_PATTERN = new RegExp(URL_SOURCE, 'i')
+const URL_SPLIT_PATTERN = new RegExp(`(${URL_SOURCE})`, 'gi')
 
 /**
  * Splits plain text and renders detected URLs as clickable links.
@@ -10,7 +14,7 @@ const URL_PATTERN = /(https?:\/\/[^\s<]+[^<.,:;"')\]\s]|www\.[^\s<]+[^<.,:;"')\]
  */
 export function renderTextWithLinks(text?: string | null, isOutgoing = false): ReactNode {
   if (!text) return null
-  const parts = text.split(/(https?:\/\/[^\s<]+[^<.,:;"')\]\s]|www\.[^\s<]+[^<.,:;"')\]\s])/g)
+  const parts = text.split(URL_SPLIT_PATTERN)
   if (parts.length <= 1) return text
 
   return parts.map((part, index) => {
@@ -27,11 +31,13 @@ export function renderTextWithLinks(text?: string | null, isOutgoing = false): R
           target="_blank"
           rel="noopener noreferrer"
           onClick={(e) => {
+            // Single open mechanism: prevent the anchor's own navigation and
+            // open explicitly, so the host's `_blank` handling can't open the
+            // same destination a second time.
+            e.preventDefault()
             e.stopPropagation()
             try {
-              if (typeof window !== 'undefined' && (window as any).open) {
-                (window as any).open(href, '_blank')
-              }
+              window.open(href, '_blank')
             } catch {}
           }}
           className={`underline hover:opacity-80 transition-opacity cursor-pointer font-medium select-text break-all ${

@@ -49,7 +49,7 @@ describe('renderTextWithLinks', () => {
     expect(link?.textContent).toBe('www.google.com')
   })
 
-  it('handles click events with stopPropagation and window.open fallback', () => {
+  it('handles click events with preventDefault, stopPropagation and a single window.open', () => {
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
     act(() => {
       root.render(<div>{renderTextWithLinks('Link: https://momai.app')}</div>)
@@ -57,10 +57,15 @@ describe('renderTextWithLinks', () => {
 
     const link = container.querySelector('a')
     expect(link).toBeTruthy()
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true })
     act(() => {
-      link?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      link?.dispatchEvent(event)
     })
 
+    // preventDefault stops the anchor's own _blank navigation so the
+    // explicit open below is the only one (no duplicate windows).
+    expect(event.defaultPrevented).toBe(true)
+    expect(openSpy).toHaveBeenCalledTimes(1)
     expect(openSpy).toHaveBeenCalledWith('https://momai.app', '_blank')
     openSpy.mockRestore()
   })
