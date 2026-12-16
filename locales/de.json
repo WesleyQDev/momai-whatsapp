@@ -27,7 +27,7 @@
                 "send": "Sende eine WhatsApp-Nachricht an Mama, dass ich auf dem Weg bin.",
                 "check": "Gibt es neue Nachrichten auf WhatsApp?",
                 "reply": "Antworte, dass ich bald da bin.",
-                "add": "Füge meine Mama zur WhatsApp-Whitelist hinzu."
+                "add": "Ignoriere Mamas Nachrichten auf WhatsApp."
             }
         },
         "connection": {
@@ -36,12 +36,12 @@
                 "open": "Aktiviere die Erweiterung im Erweiterungs-Store.",
                 "phone": "Scanne den QR Code, der im Seitenpanel erscheint, mit WhatsApp auf deinem Handy.",
                 "scan": "Fertig! MomAI ist jetzt verbunden und überwacht deine Whitelist-Kontakte.",
-                "done": "Wähle die Kontakte aus, die du überwachen möchtest, und genieße das Chatten vom Computer aus."
+                "done": "Fertig! Alle Kontakte und Gruppen werden standardmäßig überwacht — ignoriere im Panel, wen du nicht verfolgen möchtest, und chatte bequem vom Computer aus."
             }
         },
         "privacy": {
             "title": "Sicherheit & Datenschutz",
-            "description": "Die Verbindung erfolgt lokal auf deinem Computer über Baileys. Keine Nachrichten laufen über externe Server — alles bleibt zwischen deinem PC und WhatsApp. Nur Kontakte auf der Whitelist werden überwacht."
+            "description": "Deine Unterhaltungen und Kontaktlisten bleiben auf deinem Computer geschützt. Standardmäßig werden alle Kontakte und Gruppen überwacht; ignoriere einzelne Kontakte im WhatsApp-Panel, um sie von der Überwachung auszuschließen."
         }
     },
     "panel": {
@@ -54,15 +54,8 @@
         "reconnecting": "Verbinde erneut",
         "reconnecting_bg": "Verbinde im Hintergrund erneut...",
         "qr_instructions": "Öffne WhatsApp auf deinem Handy und scanne den QR Code",
-        "whitelist": "Überwachte Kontakte",
-        "add_contact": "Kontakt hinzufügen",
-        "remove_contact": "Entfernen",
-        "no_contacts": "Keine Kontakte auf der Whitelist",
         "groups": "WhatsApp-Gruppen",
-        "contacts": "WhatsApp-Kontakte",
         "members": "Mitglieder",
-        "search_group": "Gruppenmitglied suchen...",
-        "search_contact": "Kontakt suchen...",
         "send_message": "Nachricht senden",
         "send_direct": "Direktnachricht senden",
         "copy_phone": "Telefonnummer kopieren",
@@ -134,7 +127,28 @@
         "presence_last_seen_date": "zuletzt gesehen am {{date}}",
         "group_participants": "{{total}} Teilnehmer • zum Ansehen klicken",
         "group_participants_online": "{{total}} Teilnehmer • {{online}} online",
-        "group_members_hint": "Gruppe • zum Ansehen der Mitglieder klicken"
+        "group_members_hint": "Gruppe • zum Ansehen der Mitglieder klicken",
+        "video_click": "Klicken, um das Video zu vergrößern",
+        "gif_click": "Klicken, um das GIF zu vergrößern",
+        "sticker_unavailable": "Sticker nicht verfügbar — klicken, um zu vergrößern",
+        "sticker_label": "Sticker",
+        "zoom_drag_hint": "Ziehen zum Verschieben oder Doppelklick zum Zurücksetzen",
+        "zoom_wheel_hint": "Mausrad zum Zoomen",
+        "group_header_hint": "Klicken, um Gruppenmitglieder zu sehen, oder ziehen zum Verschieben",
+        "back_to_group_button": "← Zurück zur Gruppe",
+        "back_to_group_title": "Zurück zur Gruppenunterhaltung",
+        "pinned_count": "Angeheftete Nachricht ({{index}}/{{total}})",
+        "image_number": "Bild {{index}}",
+        "react_emoji": "Mit Emoji reagieren",
+        "select_message": "Nachricht auswählen",
+        "message_options": "Nachrichtenoptionen",
+        "reactions": "Reaktionen",
+        "status_sending": "Senden",
+        "status_sent": "Gesendet",
+        "status_delivered": "Zugestellt",
+        "status_read": "Gelesen",
+        "favorite_added": "Zu Favoriten hinzugefügt",
+        "favorite_removed": "Aus Favoriten entfernt"
     },
     "page": {
         "title": "WhatsApp",
@@ -272,7 +286,13 @@
         "presence_saved": "Präsenz-Datenschutz aktualisiert",
         "presence_load_failed": "Präsenz-Datenschutz konnte nicht geladen werden",
         "presence_wa_source": "WhatsApp-Konto: zuletzt gesehen = {{lastSeen}}, online = {{online}}",
-        "presence_mode_match_last_seen": "wie zuletzt gesehen"
+        "presence_mode_match_last_seen": "wie zuletzt gesehen",
+        "conversation_deleted": "Unterhaltung gelöscht",
+        "favorite_added": "Zu Favoriten hinzugefügt",
+        "favorite_removed": "Aus Favoriten entfernt",
+        "monitoring_started": "Unterhaltung wird überwacht",
+        "monitoring_stopped": "Benachrichtigungen werden ignoriert",
+        "generate_qr": "QR-Code generieren"
     },
     "automations": {
         "contact": "Kontakt {{contact}}",
@@ -312,7 +332,6 @@
         "all_stickers": "Alle ({{count}})",
         "favorites": "Favoriten ({{count}})",
         "recents": "Aktuell",
-        "recentes": "Aktuell",
         "close": "Schließen",
         "search_emoji": "Emoji suchen...",
         "search_gif": "GIFs auf Nekos.best suchen...",
@@ -335,7 +354,18 @@
         },
         "pause_audio": "Audio pausieren",
         "play_audio": "Audio abspielen",
-        "playback_speed": "Wiedergabegeschwindigkeit"
+        "playback_speed": "Wiedergabegeschwindigkeit",
+        "gif": "🎞️ GIF",
+        "message": "Nachricht",
+        "video_alt": "Video",
+        "category_smileys": "Smileys und Personen",
+        "category_animals": "Tiere und Natur",
+        "category_food": "Essen und Trinken",
+        "category_activities": "Aktivitäten",
+        "category_travel": "Reisen und Orte",
+        "category_objects": "Objekte",
+        "category_symbols": "Symbole",
+        "category_flags": "Flaggen"
     },
     "connectionCard": {
         "qr_alt": "WhatsApp-Verbindungs-QR-Code",
@@ -347,9 +377,6 @@
         "connected_title": "WhatsApp verbunden"
     },
     "notification": {
-        "message_from": "Neue Nachricht von",
-        "dismiss": "Verwerfen",
-        "reply": "Antworten",
         "wa_disconnected": "WhatsApp getrennt",
         "scan_qr": "Scanne den QR Code unten mit WhatsApp auf deinem Handy, um dich erneut zu verbinden.",
         "waiting_code": "Warte auf Code...",
@@ -357,19 +384,6 @@
         "requesting": "Wird angefordert...",
         "qr_failed": "QR Code konnte nicht verarbeitet werden.",
         "reconnect_failed": "Neuer Code konnte nicht angefordert werden. Versuche es erneut."
-    },
-    "media_status": {
-        "idle": "Gestoppt",
-        "listening": "Hört zu...",
-        "recording": "Nimmt auf...",
-        "sending": "Wird gesendet...",
-        "recording_done": "Aufnahme abgeschlossen",
-        "recording_error": "Aufnahmefehler",
-        "recording_limit": "5-Minuten-Limit erreicht",
-        "swipe_hint": "Zum Abbrechen wischen",
-        "swipe_cancel": "Aufnahme abbrechen",
-        "tap_send": "Zum Senden tippen",
-        "tap_cancel": "Zum Abbrechen tippen"
     },
     "tools": {
         "get_stats": "Statistiken",
@@ -409,6 +423,39 @@
             "media": "(Mediennachricht)",
             "mediaBadge": "Medien",
             "unknown": "Kontakt"
-        }
+        },
+        "loadFailed": "Laden fehlgeschlagen."
+    },
+    "share": {
+        "error_no_contact": "Gib einen Kontakt oder eine Gruppe ein oder wähle aus.",
+        "error_no_message": "Gib eine Nachricht zum Senden ein.",
+        "error_no_server": "Erweiterungsserver nicht gefunden.",
+        "error_send_failed": "Die Nachricht konnte nicht über WhatsApp gesendet werden.",
+        "error_communicate": "Fehler bei der Kommunikation mit WhatsApp.",
+        "sent_title": "Über WhatsApp gesendet!",
+        "sent_subtitle": "Deine Nachricht wurde erfolgreich gesendet.",
+        "recipient_label": "Senden an:",
+        "recipient_selected": "Empfänger ausgewählt",
+        "loading_contacts": "Aktuelle Kontakte werden geladen...",
+        "contact_fallback": "Kontakt",
+        "collapse_contacts": "Kontakte einklappen",
+        "show_all_contacts": "Alle Kontakte anzeigen",
+        "close": "Schließen",
+        "more": "Mehr",
+        "group": "Gruppe",
+        "change_contact": "Kontakt wechseln",
+        "search_placeholder": "Kontakt suchen oder Nummer eingeben...",
+        "send_to": "An \"{{name}}\" senden",
+        "no_contacts": "Keine Kontakte gefunden",
+        "message_label": "Nachricht:",
+        "message_placeholder": "Gib die Nachricht zum Teilen ein...",
+        "files_attached": "{{count}} Dateien angehängt",
+        "back": "Zurück",
+        "sending": "Senden...",
+        "send": "Über WhatsApp senden"
+    },
+    "reaction": {
+        "more": "Mehr Emojis",
+        "less": "Weniger Reaktionen"
     }
 }

@@ -27,7 +27,7 @@
                 "send": "Send a WhatsApp message to Mom saying I'm on my way.",
                 "check": "Any new messages on WhatsApp?",
                 "reply": "Reply that I'll be there soon.",
-                "add": "Add my mom to the WhatsApp whitelist."
+                "add": "Ignore my mom's messages on WhatsApp."
             }
         },
         "connection": {
@@ -36,12 +36,12 @@
                 "open": "Enable the extension in the extension store.",
                 "phone": "Scan the QR Code that appears in the sidebar panel using WhatsApp on your phone.",
                 "scan": "Done! MomAI is now connected and monitoring your whitelisted contacts.",
-                "done": "Select the contacts you want to monitor and enjoy the ease of chatting from your computer."
+                "done": "Done! All contacts and groups are monitored by default — ignore anyone you don't want followed in the panel, and enjoy chatting from your computer."
             }
         },
         "privacy": {
             "title": "Security & Privacy",
-            "description": "The connection is made locally on your computer via Baileys. No messages go through external servers — everything stays between your PC and WhatsApp. Only contacts added to the whitelist are monitored."
+            "description": "Your conversations and contact lists stay protected on your computer. By default, all contacts and groups are monitored; ignore specific contacts in the WhatsApp panel to exclude them."
         }
     },
     "panel": {
@@ -54,15 +54,8 @@
         "reconnecting": "Reconnecting",
         "reconnecting_bg": "Reconnecting in background...",
         "qr_instructions": "Open WhatsApp on your phone and scan the QR code",
-        "whitelist": "Monitored Contacts",
-        "add_contact": "Add Contact",
-        "remove_contact": "Remove",
-        "no_contacts": "No contacts in the whitelist",
         "groups": "WhatsApp Groups",
-        "contacts": "WhatsApp Contacts",
         "members": "Members",
-        "search_group": "Search group member...",
-        "search_contact": "Search contact...",
         "send_message": "Send message",
         "send_direct": "Send direct message",
         "copy_phone": "Copy phone",
@@ -134,7 +127,28 @@
         "presence_last_seen_date": "last seen on {{date}}",
         "group_participants": "{{total}} participants • click to view",
         "group_participants_online": "{{total}} participants • {{online}} online",
-        "group_members_hint": "Group • click to view members"
+        "group_members_hint": "Group • click to view members",
+        "video_click": "Click to enlarge the video",
+        "gif_click": "Click to enlarge the GIF",
+        "sticker_unavailable": "Sticker unavailable — click to try to enlarge",
+        "sticker_label": "Sticker",
+        "zoom_drag_hint": "Drag to move or double-click to reset",
+        "zoom_wheel_hint": "Scroll with the mouse to zoom",
+        "group_header_hint": "Click to view group members or drag to move",
+        "back_to_group_button": "← Back to group",
+        "back_to_group_title": "Back to the group conversation",
+        "pinned_count": "Pinned message ({{index}}/{{total}})",
+        "image_number": "Image {{index}}",
+        "react_emoji": "React with emoji",
+        "select_message": "Select message",
+        "message_options": "Message options",
+        "reactions": "Reactions",
+        "status_sending": "Sending",
+        "status_sent": "Sent",
+        "status_delivered": "Delivered",
+        "status_read": "Read",
+        "favorite_added": "Added to favorites",
+        "favorite_removed": "Removed from favorites"
     },
     "page": {
         "title": "WhatsApp",
@@ -272,7 +286,13 @@
         "presence_saved": "Presence privacy updated",
         "presence_load_failed": "Could not load presence privacy",
         "presence_wa_source": "WhatsApp account: last seen = {{lastSeen}}, online = {{online}}",
-        "presence_mode_match_last_seen": "same as last seen"
+        "presence_mode_match_last_seen": "same as last seen",
+        "conversation_deleted": "Conversation deleted",
+        "favorite_added": "Added to favorites",
+        "favorite_removed": "Removed from favorites",
+        "monitoring_started": "Monitoring conversation",
+        "monitoring_stopped": "Ignoring notifications",
+        "generate_qr": "Generate QR Code"
     },
     "automations": {
         "contact": "contact {{contact}}",
@@ -312,7 +332,6 @@
         "all_stickers": "All ({{count}})",
         "favorites": "Favorites ({{count}})",
         "recents": "Recent",
-        "recentes": "Recent",
         "close": "Close",
         "search_emoji": "Search emoji...",
         "search_gif": "Search GIFs on Nekos.best...",
@@ -335,7 +354,18 @@
         },
         "pause_audio": "Pause audio",
         "play_audio": "Play audio",
-        "playback_speed": "Playback speed"
+        "playback_speed": "Playback speed",
+        "gif": "🎞️ GIF",
+        "message": "Message",
+        "video_alt": "Video",
+        "category_smileys": "Smileys & people",
+        "category_animals": "Animals & nature",
+        "category_food": "Food & drink",
+        "category_activities": "Activities",
+        "category_travel": "Travel & places",
+        "category_objects": "Objects",
+        "category_symbols": "Symbols",
+        "category_flags": "Flags"
     },
     "connectionCard": {
         "qr_alt": "WhatsApp connection QR code",
@@ -347,9 +377,6 @@
         "connected_title": "WhatsApp connected"
     },
     "notification": {
-        "message_from": "New message from",
-        "dismiss": "Dismiss",
-        "reply": "Reply",
         "wa_disconnected": "WhatsApp Disconnected",
         "scan_qr": "Scan the QR code below with WhatsApp on your phone to reconnect.",
         "waiting_code": "Waiting for code...",
@@ -357,19 +384,6 @@
         "requesting": "Requesting...",
         "qr_failed": "Failed to process QR code.",
         "reconnect_failed": "Failed to request new code. Try again."
-    },
-    "media_status": {
-        "idle": "Stopped",
-        "listening": "Listening...",
-        "recording": "Recording...",
-        "sending": "Sending...",
-        "recording_done": "Recording complete",
-        "recording_error": "Recording error",
-        "recording_limit": "5 minute limit reached",
-        "swipe_hint": "Swipe to cancel",
-        "swipe_cancel": "Cancel recording",
-        "tap_send": "Tap to send",
-        "tap_cancel": "Tap to cancel"
     },
     "tools": {
         "get_stats": "Statistics",
@@ -409,6 +423,39 @@
             "media": "(media message)",
             "mediaBadge": "media",
             "unknown": "Contact"
-        }
+        },
+        "loadFailed": "Failed to load."
+    },
+    "share": {
+        "error_no_contact": "Enter or select a contact or group.",
+        "error_no_message": "Type a message to send.",
+        "error_no_server": "Extension server not found.",
+        "error_send_failed": "Could not send the message on WhatsApp.",
+        "error_communicate": "Error communicating with WhatsApp.",
+        "sent_title": "Sent on WhatsApp!",
+        "sent_subtitle": "Your message was sent successfully.",
+        "recipient_label": "Send to:",
+        "recipient_selected": "Recipient selected",
+        "loading_contacts": "Loading recent contacts...",
+        "contact_fallback": "Contact",
+        "collapse_contacts": "Collapse contacts",
+        "show_all_contacts": "Show all contacts",
+        "close": "Close",
+        "more": "More",
+        "group": "Group",
+        "change_contact": "Change contact",
+        "search_placeholder": "Search contact or type a number...",
+        "send_to": "Send to \"{{name}}\"",
+        "no_contacts": "No contacts found",
+        "message_label": "Message:",
+        "message_placeholder": "Type the message to share...",
+        "files_attached": "{{count}} files attached",
+        "back": "Back",
+        "sending": "Sending...",
+        "send": "Send on WhatsApp"
+    },
+    "reaction": {
+        "more": "More emojis",
+        "less": "Fewer reactions"
     }
 }
