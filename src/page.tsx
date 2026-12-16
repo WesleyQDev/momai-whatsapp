@@ -548,17 +548,17 @@ function conversationLedgerItem(
 
 function WhatsAppIcon({ className = 'w-7 h-7' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden>
+    <svg viewBox="0 0 24 24" className={`${className} text-success`} aria-hidden>
       <path
         d="M12 2.5C6.753 2.5 2.5 6.753 2.5 12c0 1.7.446 3.296 1.226 4.684L2.5 21.5l4.916-1.29A9.45 9.45 0 0 0 12 21.5c5.247 0 9.5-4.253 9.5-9.5S17.247 2.5 12 2.5z"
         fill="none"
-        stroke="#25D366"
+        stroke="currentColor"
         strokeWidth="1.2"
         strokeLinejoin="round"
       />
       <path
         d="M16.3 14.66c-.2.56-1.18 1.08-1.64 1.12-.42.04-.96.2-2.78-.52-2.32-.92-3.78-3.28-3.9-3.44-.12-.16-.94-1.24-.94-2.36 0-1.12.58-1.68.8-1.9.2-.22.44-.28.6-.28h.46c.14 0 .34.04.52.48l.92 2.24c.08.2.12.4.02.64-.08.16-.18.36-.3.48-.12.12-.24.26-.1.48.52.88 1.16 1.56 2.06 2.08.22.14.38.08.54-.08.14-.16.66-.76.84-1 .18-.24.36-.2.64-.1.26.1 1.68.8 1.96.94.28.14.48.2.54.32.08.12.08.68-.14 1.28z"
-        fill="#25D366"
+        fill="currentColor"
       />
     </svg>
   )
@@ -3188,7 +3188,7 @@ export default function WhatsAppView() {
           top: 0;
           bottom: 0;
           width: 5px;
-          background-color: #16a34a;
+          background-color: rgb(var(--accent));
           opacity: 0;
           transition: opacity 0.15s ease-out;
           pointer-events: none;
@@ -3478,7 +3478,7 @@ export default function WhatsAppView() {
             {showDashboard && (
               <button
                 onClick={disconnect}
-                className="px-3 py-1.5 rounded-lg border border-red-500/20 bg-red-500/5 hover:bg-red-500/15 text-red-400 transition-colors flex items-center gap-2 group cursor-pointer"
+                className="px-3 py-1.5 rounded-lg border border-error/20 bg-error/5 hover:bg-error/10 text-error transition-colors flex items-center gap-2 group cursor-pointer"
                 title={t('page.disconnect_confirm')}
               >
                 <svg
@@ -3537,7 +3537,7 @@ export default function WhatsAppView() {
               type="button"
               onClick={reconnect}
               disabled={generatingQr}
-              className="mt-2 py-2.5 px-6 text-sm font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white transition-all duration-200 border border-emerald-500/30 hover:shadow-[0_0_15px_rgba(16,185,129,0.2)] cursor-pointer flex items-center gap-2 disabled:opacity-50"
+              className="mt-2 py-2.5 px-6 text-sm font-semibold rounded-lg bg-success hover:opacity-90 text-white transition-all duration-200 border border-success/30 cursor-pointer flex items-center gap-2 disabled:opacity-50"
             >
               <svg className={`w-4 h-4 ${generatingQr ? 'animate-spin' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
@@ -3570,10 +3570,10 @@ export default function WhatsAppView() {
                 <div
                   className={`w-1.5 h-1.5 rounded-full ${
                     connected
-                      ? 'bg-green-400 animate-pulse'
+                      ? 'bg-success animate-pulse'
                       : connectionStatus === 'reconnecting'
-                        ? 'bg-amber-400 animate-pulse'
-                        : 'bg-red-400'
+                        ? 'bg-warning animate-pulse'
+                        : 'bg-error'
                   }`}
                 />
                 <p className="text-xs text-text-muted">

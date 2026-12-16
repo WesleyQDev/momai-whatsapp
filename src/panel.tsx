@@ -502,16 +502,16 @@ function OverlayImagePreview({
           </span>
           <svg
             viewBox="0 0 24 24"
-            className="w-3.5 h-3.5 shrink-0"
+            className="w-3.5 h-3.5 shrink-0 text-success"
             fill="none"
-            stroke="#25D366"
+            stroke="currentColor"
             strokeWidth="1.4"
             aria-hidden
           >
             <path d="M12 2.5C6.753 2.5 2.5 6.753 2.5 12c0 1.7.446 3.296 1.226 4.684L2.5 21.5l4.916-1.29A9.45 9.45 0 0 0 12 21.5c5.247 0 9.5-4.253 9.5-9.5S17.247 2.5 12 2.5z" />
             <path
               d="M16.3 14.66c-.2.56-1.18 1.08-1.64 1.12-.42.04-.96.2-2.78-.52-2.32-.92-3.78-3.28-3.9-3.44-.12-.16-.94-1.24-.94-2.36 0-1.12.58-1.68.8-1.9.2-.22.44-.28.6-.28h.46c.14 0 .34.04.52.48l.92 2.24c.08.2.12.4.02.64-.08.16-.18.36-.3.48-.12.12-.24.26-.1.48.52.88 1.16 1.56 2.06 2.08.22.14.38.08.54-.08.14-.16.66-.76.84-1 .18-.24.36-.2.64-.1.26.1 1.68.8 1.96.94.28.14.48.2.54.32.08.12.08.68-.14 1.28z"
-              fill="#25D366"
+              fill="currentColor"
               stroke="none"
             />
           </svg>
@@ -2947,16 +2947,16 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                   )}
                   <svg
                     viewBox="0 0 24 24"
-                    className="w-3.5 h-3.5 shrink-0"
+                    className="w-3.5 h-3.5 shrink-0 text-success"
                     fill="none"
-                    stroke="#25D366"
+                    stroke="currentColor"
                     strokeWidth="1.4"
                     aria-hidden
                   >
                     <path d="M12 2.5C6.753 2.5 2.5 6.753 2.5 12c0 1.7.446 3.296 1.226 4.684L2.5 21.5l4.916-1.29A9.45 9.45 0 0 0 12 21.5c5.247 0 9.5-4.253 9.5-9.5S17.247 2.5 12 2.5z" />
                     <path
                       d="M16.3 14.66c-.2.56-1.18 1.08-1.64 1.12-.42.04-.96.2-2.78-.52-2.32-.92-3.78-3.28-3.9-3.44-.12-.16-.94-1.24-.94-2.36 0-1.12.58-1.68.8-1.9.2-.22.44-.28.6-.28h.46c.14 0 .34.04.52.48l.92 2.24c.08.2.12.4.02.64-.08.16-.18.36-.3.48-.12.12-.24.26-.1.48.52.88 1.16 1.56 2.06 2.08.22.14.38.08.54-.08.14-.16.66-.76.84-1 .18-.24.36-.2.64-.1.26.1 1.68.8 1.96.94.28.14.48.2.54.32.08.12.08.68-.14 1.28z"
-                      fill="#25D366"
+                      fill="currentColor"
                       stroke="none"
                     />
                   </svg>
@@ -3049,7 +3049,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                           />
                           {groupPresenceByJid[p.id]?.online === true && (
                             <span
-                              className="absolute bottom-0 right-0 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-card"
+                              className="absolute bottom-0 right-0 w-2 h-2 rounded-full bg-success ring-2 ring-card"
                               title={t('panel.presence_online')}
                               aria-label={t('panel.presence_online')}
                             />
@@ -3411,7 +3411,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                               </span>
                                             )}
                                             {starredMessageTimestamps.includes(line.timestamp) && (
-                                              <span title={t('page.favorite')} className="text-amber-400 shrink-0">
+                                              <span title={t('page.favorite')} className="text-highlight shrink-0">
                                                 <svg className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
                                                   <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
                                                 </svg>

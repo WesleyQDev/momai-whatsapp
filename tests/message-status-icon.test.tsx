@@ -56,7 +56,7 @@ describe('MessageStatusIcon', () => {
     expect(polylines.length).toBe(2)
     const span = container.querySelector('span')
     expect(span?.getAttribute('title')).toBe('Entregue')
-    expect(span?.className).not.toContain('text-[#53bdeb]')
+    expect(span?.className).not.toContain('text-info')
     await act(async () => {
       root.unmount()
     })
@@ -71,7 +71,7 @@ describe('MessageStatusIcon', () => {
     expect(polylines.length).toBe(2)
     const span = container.querySelector('span')
     expect(span?.getAttribute('title')).toBe('Lida')
-    expect(span?.className).toContain('text-[#53bdeb]')
+    expect(span?.className).toContain('text-info')
     await act(async () => {
       root.unmount()
     })
@@ -84,14 +84,14 @@ describe('MessageStatusIcon', () => {
     })
     let span = container.querySelector('span')
     expect(span?.getAttribute('title')).toBe('Lida')
-    expect(span?.className).toContain('text-[#53bdeb]')
+    expect(span?.className).toContain('text-info')
 
     await act(async () => {
       root.render(<MessageStatusIcon status="read" />)
     })
     span = container.querySelector('span')
     expect(span?.getAttribute('title')).toBe('Lida')
-    expect(span?.className).toContain('text-[#53bdeb]')
+    expect(span?.className).toContain('text-info')
 
     await act(async () => {
       root.unmount()

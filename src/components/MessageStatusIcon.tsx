@@ -11,7 +11,7 @@ export interface MessageStatusIconProps {
  * - Status 1 / 'pending': Clock icon (enviando)
  * - Status 2 / 'sent' (SERVER_ACK): Single check cinza (enviada ao servidor, mas não entregue ao destinatário)
  * - Status 3 / 'delivered' (DELIVERY_ACK): Double check cinza (entregue no aparelho do destinatário)
- * - Status 4 / 'read' or 5 / 'played': Double check azul #53bdeb (lida pelo destinatário)
+ * - Status 4 / 'read' or 5 / 'played': Double check azul do token de tema `info` (lida pelo destinatário)
  * - Default outgoing (when not delivered yet): Single check cinza
  */
 export function MessageStatusIcon({
@@ -47,8 +47,7 @@ export function MessageStatusIcon({
   if (isRead) {
     return (
       <span
-        className={`shrink-0 inline-flex items-center text-[#53bdeb] opacity-100 ${className}`}
-        style={{ color: '#53bdeb', opacity: 1 }}
+        className={`shrink-0 inline-flex items-center text-info opacity-100 ${className}`}
         data-status="read"
         title="Lida"
       >
@@ -56,7 +55,7 @@ export function MessageStatusIcon({
           className="w-3.5 h-3.5"
           viewBox="0 0 24 24"
           fill="none"
-          stroke="#53bdeb"
+          stroke="currentColor"
           strokeWidth="2"
           strokeLinecap="round"
           strokeLinejoin="round"

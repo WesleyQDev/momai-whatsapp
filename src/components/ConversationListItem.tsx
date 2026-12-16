@@ -162,7 +162,7 @@ export default function ConversationListItem({
           <ContactAvatar src={avatarSrc} name={avatarName} id={jid} />
           {presence?.online === true && (
             <span
-              className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-card"
+              className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-success ring-2 ring-card"
               title={t('panel.presence_online')}
               aria-label={t('panel.presence_online')}
             />
