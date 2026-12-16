@@ -5,30 +5,88 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      momai_ref:
+        description: 'Ref do MomAI para o build (vazio = pino MOMAI_REF abaixo)'
+        required: false
+        type: string
 
+# Default somente leitura; `contents: write` só no job que publica (TS-20).
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Pino do checkout do MomAI (TS-09): nunca seguir a branch default móvel.
+  # SHA da tag v1.24.0 (respeita momai_compat >=1.23.0; arquivos do renderer
+  # usados pelos aliases do build.mjs conferem nesse ref). Atualizar este
+  # valor deliberadamente, junto de um build de teste.
+  MOMAI_REF: 64e66c28ba0424e580f1361761f889c600c79c63 # v1.24.0
 
 jobs:
+  # Validação de tag como job inicial com `needs` (TS-12): divergência
+  # tag × manifest.json × package.json barra o release. Em workflow_dispatch
+  # o passo não roda (não há tag) e o job passa.
+  validate-tag:
+    name: Validate release tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check manifest version matches tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          MANIFEST_VERSION=$(jq -r '.version' manifest.json)
+          PACKAGE_VERSION=$(jq -r '.version' package.json)
+          echo "Tag version:   $TAG_VERSION"
+          echo "Manifest:      $MANIFEST_VERSION"
+          echo "Package.json:  $PACKAGE_VERSION"
+          if [ "$TAG_VERSION" != "$MANIFEST_VERSION" ]; then
+            echo "❌ manifest.json version ($MANIFEST_VERSION) does not match tag ($TAG_VERSION)"
+            echo "   Update manifest.json's \"version\" field before creating the tag."
+            exit 1
+          fi
+          if [ "$TAG_VERSION" != "$PACKAGE_VERSION" ]; then
+            echo "❌ package.json version ($PACKAGE_VERSION) does not match tag ($TAG_VERSION)"
+            echo "   Update package.json's \"version\" field before creating the tag."
+            exit 1
+          fi
+          echo "✅ All version fields match tag $GITHUB_REF_NAME"
+
   build-and-release:
+    name: Build and release
+    needs: validate-tag
     runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
     steps:
       - name: Checkout extension
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: extension
+          persist-credentials: false
 
       # The extension UI is built with esbuild aliases that point into the MomAI
       # renderer source (momai:registry, momai:api, momai:image-viewer, etc.).
       # build.mjs resolves those aliases relative to
       # apps/momai/scripts/skills/packaged/whatsapp/, so we need the extension
-      # inside the MomAI tree to build correctly.
+      # inside the MomAI tree to build correctly. O ref é pinado (MOMAI_REF):
+      # mudança no MomAI não quebra nem altera o bundle sem bump deliberado.
       - name: Checkout MomAI source
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: WesleyQDev/MomAI
+          ref: ${{ inputs.momai_ref || env.MOMAI_REF }}
           path: momai
           token: ${{ secrets.MOMAI_PAT }}
+          persist-credentials: false
 
       - name: Place extension into MomAI tree
         shell: pwsh
@@ -39,12 +97,14 @@ jobs:
           Get-ChildItem -Path $dest | Select-Object Name
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
 
+      # pnpm 10: lockfileVersion 9.0. Alinhar com o lockfile (TS-02 fica para
+      # a frente de deps; aqui só a versão do workflow acompanha o lock).
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10
 
@@ -75,58 +135,22 @@ jobs:
           pnpm typecheck
           pnpm test
 
-      - name: Build UI
+      # Packager único versionado (mesmo do script `package` local): build em
+      # produção (minificado, sem sourcemaps), staging temporário com install
+      # --prod --frozen-lockfile, validação pós-build/staging e ZIP a partir da
+      # lista única de scripts/package-files.mjs. Nomes do ZIP voltam via
+      # GITHUB_ENV (ZIP_NAME/ZIP_OLD_NAME) para os passos seguintes.
+      - name: Build and package
         shell: pwsh
+        env:
+          NODE_ENV: production
         run: |
           cd momai/apps/momai/scripts/skills/packaged/whatsapp
-          node build.mjs
-
-      - name: "Prune dev dependencies (economiza ~40MB: typescript, esbuild, vitest não vão no ZIP + evita npm install no cliente)"
-        shell: pwsh
-        run: |
-          cd momai/apps/momai/scripts/skills/packaged/whatsapp
-          pnpm prune --prod
-          "Pruned dev deps, node_modules size (prod flat):"
-          (Get-ChildItem node_modules -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum /1MB | ForEach-Object { [math]::Round($_,1) }
-
-      - name: Create release zip
-        shell: pwsh
-        run: |
-          cd momai/apps/momai/scripts/skills/packaged/whatsapp
-          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
-          $version = $pkg.version
-          $zipName = "momai-whatsapp-v$version.zip"
-          $zipOldName = "momai-whatsapp-extension-v$version.zip"
-          # Os runtimes são .ts (Node do Electron roda .ts por type stripping);
-          # o background-worker carrega baileys-cred-migration + fs-permissions, e
-          # baileys-cred-migration carrega secure-storage-bridge.
-          $items = @(
-            'manifest.json',
-            'SKILL.md',
-            'package.json',
-            'runtime.ts',
-            'background-worker.ts',
-            'worker-utils.ts',
-            'baileys-cred-migration.ts',
-            'fs-permissions.ts',
-            'secure-storage-bridge.ts',
-            'icon.svg',
-            'dist',
-            'locales',
-            'node_modules'
-          )
-          Compress-Archive -Path $items -DestinationPath $zipName -Force
-          Copy-Item $zipName $zipOldName -Force
-          "ZIP_NAME=$zipName" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "ZIP_OLD_NAME=$zipOldName" | Out-File -FilePath $env:GITHUB_ENV -Append
-          $hash = (Get-FileHash -Algorithm SHA256 $zipName).Hash.ToLower()
-          "$hash  $zipName" | Out-File -FilePath "$zipName.sha256" -Encoding ascii
-          "ZIP size MB: $([math]::Round((Get-Item $zipName).Length/1MB,1)) (antes 53MB, agora ~35MB com prune)"
-          "SHA256: $hash"
+          node scripts/package-extension.mjs
 
       - name: Upload workflow artifact
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: whatsapp-extension-${{ github.run_id }}
           path: |
@@ -135,7 +159,7 @@ jobs:
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@62c96d0c4e8a889135c1f3a25910db8dbe0e85f7 # v2.3.4
         with:
           files: |
             momai/apps/momai/scripts/skills/packaged/whatsapp/${{ env.ZIP_NAME }}
