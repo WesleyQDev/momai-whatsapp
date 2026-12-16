@@ -1,8 +1,11 @@
 node_modules/
 dist/
+coverage/
 /data/
 *.log
 .env
+.env.*
+!.env.example
 .DS_Store
 Thumbs.db
 
@@ -13,3 +16,7 @@ wa_contacts-*.json
 message_cache_*.json
 worker.lock
 *.zip
+*.db
+*.db-wal
+*.db-shm
+*.db-journal

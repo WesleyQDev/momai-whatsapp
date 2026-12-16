@@ -8,9 +8,30 @@ describe('baileys dependency pin (item 22)', () => {
   it('pins the exact baileys version with the group-send patch applied', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
     expect(pkg.dependencies['@whiskeysockets/baileys']).toBe('6.17.16')
-    expect(pkg.pnpm?.patchedDependencies?.['@whiskeysockets/baileys']).toBe(
-      'patches/@whiskeysockets__baileys.patch'
+    // TS-02: pnpm >= 11 no longer reads the "pnpm" field in package.json;
+    // overrides/patchedDependencies live in pnpm-workspace.yaml.
+    expect(pkg.pnpm).toBeUndefined()
+    expect(pkg.packageManager).toBe('pnpm@12.29.0')
+    const workspace = fs.readFileSync(path.join(root, 'pnpm-workspace.yaml'), 'utf8')
+    expect(workspace).toContain(
+      "'@whiskeysockets/baileys': patches/@whiskeysockets__baileys.patch"
     )
+    expect(workspace).toContain('axios: 1.20.0')
+    expect(workspace).toContain('follow-redirects: 1.16.2')
+    // SEC-23: Baileys' floating github: tarball deps stay pinned to the
+    // commits recorded in the lockfile, with sha512 integrity in the lock.
+    expect(workspace).toContain(
+      'libsignal: https://codeload.github.com/WhiskeySockets/libsignal-node/tar.gz/bcea72df9ec34d9d9140ab30619cf479c7c144c7'
+    )
+  })
+
+  it('declares react and react-dom as devDependencies (TS-13)', () => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
+    for (const name of ['react', 'react-dom', '@types/react-dom']) {
+      expect(pkg.devDependencies[name], name).toMatch(/^\^19\./)
+    }
+    expect(pkg.peerDependencies.react).toMatch(/^\^19\./)
+    expect(pkg.peerDependencies['react-dom']).toMatch(/^\^19\./)
   })
 
   it('keeps the lockfile specifier and patch hash in sync with the pin', () => {

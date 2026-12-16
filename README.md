@@ -34,3 +34,22 @@ The connection goes from your computer straight to WhatsApp, with no server in b
 
 - **Network:** to connect to WhatsApp.
 - **Files (read):** to send images and screenshots you choose.
+
+## Development
+
+Prerequisites are pinned in the repo so every machine resolves the same toolchain:
+
+- Node.js 22 or newer (see `.nvmrc` and the `engines` field in `package.json`).
+- pnpm, pinned via the `packageManager` field in `package.json` (run `corepack enable`, or install pnpm 12.29.0 directly).
+
+```bash
+pnpm install --frozen-lockfile
+pnpm typecheck
+pnpm test
+pnpm build
+```
+
+Notes:
+
+- pnpm settings (`overrides`, `patchedDependencies`, `autoInstallPeers`) live in `pnpm-workspace.yaml`; pnpm no longer reads a `pnpm` field in `package.json`.
+- There is no lint or formatter configured yet; `pnpm typecheck` and `pnpm test` are the gates before opening a PR.
