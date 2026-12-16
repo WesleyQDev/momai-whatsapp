@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback, useMemo, Fragment } from 'react'
+import { createPortal } from 'react-dom'
 import {
   XMarkIcon,
   MicrophoneIcon,
@@ -52,6 +53,19 @@ const formatFileSize = (bytes?: number): string => {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+/**
+ * Portal target for overlays: the host overlay root when available so the
+ * popup stays inside the overlay tree (scaled/transformed with it), falling
+ * back to `document.body` on hosts without the surface.
+ */
+function resolveOverlayRoot(): HTMLElement {
+  try {
+    const root = (sdk as any)?.ui?.overlayRoot?.()
+    if (root instanceof Element) return root as HTMLElement
+  } catch {}
+  return document.body
 }
 
 const isDirectUrl = (url: unknown): boolean => {
@@ -175,22 +189,19 @@ function MediaThumbnail({
       ? 'w-20 h-20 object-cover rounded-[11px] drop-shadow-sm select-none pointer-events-auto hover:scale-105 transition-transform cursor-pointer'
       : 'w-40 h-40 sm:w-48 sm:h-48 object-cover rounded-[13px] drop-shadow-sm select-none pointer-events-auto hover:scale-[1.02] transition-transform cursor-pointer'
   return (
-    <div className="relative shrink-0 group/thumb">
-      <img
-        src={src}
-        alt={alt}
-        className={imgClass}
-        loading="lazy"
-        onClick={onOpen}
-        onDoubleClick={onOpen}
-        title={t('panel.photo_click')}
-      />
+    <button
+      type="button"
+      onClick={onOpen}
+      title={t('panel.photo_click')}
+      className="relative shrink-0 group/thumb block p-0 text-left cursor-pointer rounded-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+    >
+      <img src={src} alt={alt} className={imgClass.replace('cursor-pointer', '')} loading="lazy" />
       {timestampOverlay && (
         <div className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/50 backdrop-blur-xs text-[10px] font-normal text-white/95 flex items-center gap-1 shadow-xs pointer-events-none select-none z-10">
           {timestampOverlay}
         </div>
       )}
-    </div>
+    </button>
   )
 }
 
@@ -212,7 +223,13 @@ function VideoThumbnail({
       ? 'w-20 h-20 rounded-[11px] drop-shadow-sm select-none pointer-events-auto hover:scale-105 transition-transform cursor-pointer'
       : 'w-40 h-40 sm:w-48 sm:h-48 rounded-[13px] drop-shadow-sm select-none pointer-events-auto hover:scale-[1.02] transition-transform cursor-pointer'
   return (
-    <div className="relative shrink-0 group/thumb" onClick={onOpen} title="Clique para ampliar o vídeo">
+    <button
+      type="button"
+      onClick={onOpen}
+      title="Clique para ampliar o vídeo"
+      aria-label="Clique para ampliar o vídeo"
+      className="relative shrink-0 group/thumb block p-0 text-left cursor-pointer rounded-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+    >
       <video
         src={src}
         preload="metadata"
@@ -230,7 +247,7 @@ function VideoThumbnail({
           {timestampOverlay}
         </div>
       )}
-    </div>
+    </button>
   )
 }
 
@@ -258,7 +275,13 @@ function GifThumbnail({
       : 'w-44 h-44 sm:w-52 sm:h-52 rounded-[13px] drop-shadow-xs select-none pointer-events-auto hover:scale-[1.01] transition-transform cursor-pointer relative overflow-hidden bg-black/10'
 
   return (
-    <div className={containerClass} onClick={onOpen} title="Clique para ampliar o GIF">
+    <button
+      type="button"
+      className={`${containerClass} block p-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60`}
+      onClick={onOpen}
+      title="Clique para ampliar o GIF"
+      aria-label="Clique para ampliar o GIF"
+    >
       {isVideo ? (
         <video
           src={src}
@@ -284,7 +307,7 @@ function GifThumbnail({
           {timestampOverlay}
         </div>
       )}
-    </div>
+    </button>
   )
 }
 
@@ -301,8 +324,9 @@ function StickerImg({
   }, [src])
   if (!src || failed) {
     return (
-      <div
-        className="w-28 h-28 sm:w-36 sm:h-36 flex flex-col items-center justify-center gap-1 rounded-xl bg-input/40 border border-border/40 select-none cursor-pointer hover:scale-105 transition-transform"
+      <button
+        type="button"
+        className="w-28 h-28 sm:w-36 sm:h-36 flex flex-col items-center justify-center gap-1 rounded-xl bg-input/40 border border-border/40 select-none cursor-pointer hover:scale-105 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
         onClick={onOpen}
         title="Figurinha indisponível — clique para tentar ampliar"
       >
@@ -310,19 +334,24 @@ function StickerImg({
           🏷️
         </span>
         <span className="text-[10px] text-text-muted font-medium">Figurinha</span>
-      </div>
+      </button>
     )
   }
   return (
-    <img
-      src={src}
-      alt="Sticker"
-      className="w-28 h-28 sm:w-36 sm:h-36 object-contain drop-shadow-sm select-none pointer-events-auto hover:scale-105 transition-transform cursor-pointer"
-      loading="lazy"
+    <button
+      type="button"
       onClick={onOpen}
-      onError={() => setFailed(true)}
       title="Clique para ampliar o sticker"
-    />
+      className="block p-0 cursor-pointer rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+    >
+      <img
+        src={src}
+        alt="Sticker"
+        className="w-28 h-28 sm:w-36 sm:h-36 object-contain drop-shadow-sm select-none pointer-events-auto hover:scale-105 transition-transform"
+        loading="lazy"
+        onError={() => setFailed(true)}
+      />
+    </button>
   )
 }
 
@@ -383,11 +412,25 @@ function OverlayImagePreview({
   const panStartRef = useRef({ x: 0, y: 0, panX: 0, panY: 0 })
   const containerRef = useRef<HTMLDivElement>(null)
   const imgRef = useRef<HTMLImageElement>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     setZoom(1)
     setPan({ x: 0, y: 0 })
   }, [src])
+
+  // Dialog focus management: move focus into the preview on open and give
+  // it back to the invoking thumbnail on close (Escape is handled by the
+  // panel-level shortcut).
+  useEffect(() => {
+    const previouslyFocused = document.activeElement
+    rootRef.current?.focus({ preventScroll: true })
+    return () => {
+      if (previouslyFocused instanceof HTMLElement && document.contains(previouslyFocused)) {
+        previouslyFocused.focus({ preventScroll: true })
+      }
+    }
+  }, [])
 
   const clampPan = (newX: number, newY: number, currentZoom: number) => {
     if (currentZoom <= 1) return { x: 0, y: 0 }
@@ -472,8 +515,47 @@ function OverlayImagePreview({
     setPan({ x: 0, y: 0 })
   }
 
+  const stepZoom = (factor: number) => {
+    setZoom((prev) => {
+      const next = Math.min(6, Math.max(1, prev * factor))
+      if (next <= 1) {
+        setPan({ x: 0, y: 0 })
+        return 1
+      }
+      setPan((prevPan) => clampPan(prevPan.x, prevPan.y, next))
+      return next
+    })
+  }
+
+  // Keyboard zoom/pan on the focusable media area: +/− step the zoom, 0
+  // resets, arrows pan while zoomed in.
+  const handlePreviewKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === '+' || e.key === '=') {
+      e.preventDefault()
+      stepZoom(1.25)
+    } else if (e.key === '-' || e.key === '_') {
+      e.preventDefault()
+      stepZoom(0.8)
+    } else if (e.key === '0') {
+      e.preventDefault()
+      setZoom(1)
+      setPan({ x: 0, y: 0 })
+    } else if (zoom > 1 && e.key.startsWith('Arrow')) {
+      e.preventDefault()
+      const step = 40
+      const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
+      const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
+      setPan((prev) => clampPan(prev.x + dx, prev.y + dy, zoom))
+    }
+  }
+
   return (
     <div
+      ref={rootRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label={contactName || alt}
       className="absolute inset-0 z-30 flex flex-col bg-card animate-in fade-in duration-200 select-none overflow-hidden"
       style={{ WebkitAppRegion: 'no-drag' } as any}
       onClick={(e) => e.stopPropagation()}
@@ -535,6 +617,9 @@ function OverlayImagePreview({
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onDoubleClick={handleDoubleClick}
+        onKeyDown={handlePreviewKeyDown}
+        tabIndex={0}
+        aria-label={alt}
         title={zoom > 1 ? 'Arraste para mover ou dê duplo clique para resetar' : 'Role o mouse para dar zoom'}
       >
         <img
@@ -978,7 +1063,7 @@ function CustomAudioPlayer({ src }: { src: string }) {
         <button
           type="button"
           onClick={togglePlay}
-          className="p-1 rounded-md text-text hover:text-accent active:scale-95 transition-colors shrink-0 cursor-pointer focus:outline-none"
+          className="p-1 rounded-md text-text hover:text-accent active:scale-95 transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
           title={isPlaying ? t('media.pause_audio') : t('media.play_audio')}
           aria-label={isPlaying ? t('media.pause_audio') : t('media.play_audio')}
         >
@@ -1288,6 +1373,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   const [selectedStickerUrl, setSelectedStickerUrl] = useState<string | null>(null)
   const [selectedImageUrl, setSelectedImageUrl] = useState<string | null>(null)
   const [selectedVideoUrl, setSelectedVideoUrl] = useState<string | null>(null)
+  const videoPreviewRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!selectedImageUrl && !selectedStickerUrl && !selectedVideoUrl) return
@@ -1302,6 +1388,18 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
     window.addEventListener('keydown', handleKeyDown, true)
     return () => window.removeEventListener('keydown', handleKeyDown, true)
   }, [selectedImageUrl, selectedStickerUrl, selectedVideoUrl])
+
+  // Move focus into the video preview dialog on open and restore it on close.
+  useEffect(() => {
+    if (!selectedVideoUrl) return
+    const previouslyFocused = document.activeElement
+    videoPreviewRef.current?.focus({ preventScroll: true })
+    return () => {
+      if (previouslyFocused instanceof HTMLElement && document.contains(previouslyFocused)) {
+        previouslyFocused.focus({ preventScroll: true })
+      }
+    }
+  }, [selectedVideoUrl])
 
   const { openDocument, openingFile, docError } = useOpenDocument()
 
@@ -1571,6 +1669,50 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<{
     messages: HistoryLine[]
   } | null>(null)
+
+  // Delete confirmation dialog (UI-07): focus the safe action (Cancel) on
+  // open, trap Tab inside, close on Escape and restore focus on close.
+  const deleteDialogRef = useRef<HTMLDivElement>(null)
+  const deleteCancelButtonRef = useRef<HTMLButtonElement>(null)
+  const deleteReturnFocusRef = useRef<Element | null>(null)
+
+  useEffect(() => {
+    if (!deleteConfirmTarget) return
+    deleteReturnFocusRef.current = document.activeElement
+    deleteCancelButtonRef.current?.focus({ preventScroll: true })
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        setDeleteConfirmTarget(null)
+        return
+      }
+      if (e.key === 'Tab' && deleteDialogRef.current) {
+        const focusables = Array.from(
+          deleteDialogRef.current.querySelectorAll<HTMLElement>('button:not([disabled])')
+        )
+        if (focusables.length === 0) return
+        const first = focusables[0]
+        const last = focusables[focusables.length - 1]
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault()
+          last.focus()
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault()
+          first.focus()
+        }
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+      const previouslyFocused = deleteReturnFocusRef.current
+      if (previouslyFocused instanceof HTMLElement && document.contains(previouslyFocused)) {
+        previouslyFocused.focus({ preventScroll: true })
+      }
+    }
+  }, [deleteConfirmTarget])
 
   const handleDeleteMessages = useCallback(
     async (messagesToDelete: HistoryLine[], deleteForEveryone: boolean) => {
@@ -2830,6 +2972,11 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
 
           {selectedVideoUrl && (
             <div
+              ref={videoPreviewRef}
+              tabIndex={-1}
+              role="dialog"
+              aria-modal="true"
+              aria-label={contactName}
               className="absolute inset-0 z-30 flex flex-col bg-card animate-in fade-in duration-200 select-none overflow-hidden"
               style={{ WebkitAppRegion: 'no-drag' } as any}
               onClick={(e) => e.stopPropagation()}
@@ -2883,8 +3030,10 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
             title={activeRecipient.isGroup ? 'Clique para ver os membros do grupo ou arraste para mover' : 'Arraste para mover a janela'}
           >
             <div className="flex items-center gap-3 flex-1 min-w-0 overflow-hidden">
-              <div
-                className="shrink-0 cursor-pointer"
+              <button
+                type="button"
+                className="shrink-0 cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+                aria-expanded={activeRecipient.isGroup ? showParticipants : undefined}
                 onClick={(e) => {
                   e.stopPropagation()
                   if (activeRecipient.isGroup) {
@@ -2898,7 +3047,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                   id={activeRecipient.jid}
                   onOpenImage={setSelectedImageUrl}
                 />
-              </div>
+              </button>
 
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
@@ -3232,6 +3381,12 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                 <div
                                   onMouseEnter={() => setHoveredMsgTs(line.timestamp)}
                                   onMouseLeave={() => setHoveredMsgTs((cur) => cur === line.timestamp ? null : cur)}
+                                  onFocusCapture={() => setHoveredMsgTs(line.timestamp)}
+                                  onBlurCapture={(e) => {
+                                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                                      setHoveredMsgTs((cur) => cur === line.timestamp ? null : cur)
+                                    }
+                                  }}
                                   className={`group/row relative flex items-center gap-2 w-full ${isOutgoing ? 'justify-end' : 'justify-start'
                                     } ${isSameSenderAsPrev ? 'mt-1' : 'mt-2.5'}`}
                                 >
@@ -3252,7 +3407,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                         pointerEvents: hoveredMsgTs === line.timestamp ? 'auto' : 'none',
                                         transition: 'opacity 0.15s ease'
                                       }}
-                                      className="p-1 rounded-full bg-card/90 hover:bg-card text-text-muted hover:text-text border border-border/60 shadow-xs cursor-pointer shrink-0 self-center hover:scale-110 active:scale-95"
+                                      className="p-1 rounded-full bg-card/90 hover:bg-card text-text-muted hover:text-text border border-border/60 shadow-xs cursor-pointer shrink-0 self-center hover:scale-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
                                       title="Reagir com emoji"
                                       aria-label="Reagir com emoji"
                                     >
@@ -3347,7 +3502,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                             pointerEvents: hoveredMsgTs === line.timestamp ? 'auto' : 'none',
                                             transition: 'opacity 0.15s ease'
                                           }}
-                                          className={`absolute top-1 right-1.5 p-0.5 rounded-full z-20 cursor-pointer shadow-xs ${isOutgoing
+                                          className={`absolute top-1 right-1.5 p-0.5 rounded-full z-20 cursor-pointer shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${isOutgoing
                                               ? 'bg-black/30 hover:bg-black/50 text-white'
                                               : 'bg-card/80 hover:bg-card text-text border border-border/50'
                                             }`}
@@ -3712,7 +3867,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                         pointerEvents: hoveredMsgTs === line.timestamp ? 'auto' : 'none',
                                         transition: 'opacity 0.15s ease'
                                       }}
-                                      className="p-1.5 rounded-full bg-card/85 hover:bg-card text-text-muted hover:text-text border border-border/50 shadow-xs cursor-pointer shrink-0 self-center hover:scale-110 active:scale-95"
+                                      className="p-1.5 rounded-full bg-card/85 hover:bg-card text-text-muted hover:text-text border border-border/50 shadow-xs cursor-pointer shrink-0 self-center hover:scale-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
                                       title="Reagir com emoji"
                                       aria-label="Reagir com emoji"
                                     >
@@ -3856,6 +4011,12 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                               key={line.id || `${line.timestamp}-${i}`}
                               onMouseEnter={() => setHoveredMsgTs(line.timestamp)}
                               onMouseLeave={() => setHoveredMsgTs((cur) => cur === line.timestamp ? null : cur)}
+                              onFocusCapture={() => setHoveredMsgTs(line.timestamp)}
+                              onBlurCapture={(e) => {
+                                if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                                  setHoveredMsgTs((cur) => cur === line.timestamp ? null : cur)
+                                }
+                              }}
                               className="group/notifrow flex items-center gap-1.5 w-full shrink-0"
                             >
                               {isSelectionMode && (
@@ -3928,7 +4089,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                       pointerEvents: hoveredMsgTs === line.timestamp ? 'auto' : 'none',
                                       transition: 'opacity 0.15s ease'
                                     }}
-                                    className="absolute top-1 right-1 p-0.5 rounded-full z-20 cursor-pointer shadow-xs bg-card/90 hover:bg-card text-text border border-border/50"
+                                    className="absolute top-1 right-1 p-0.5 rounded-full z-20 cursor-pointer shadow-xs bg-card/90 hover:bg-card text-text border border-border/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
                                     title="Opções da mensagem"
                                     aria-label="Opções da mensagem"
                                   >
@@ -4167,7 +4328,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                     pointerEvents: hoveredMsgTs === line.timestamp ? 'auto' : 'none',
                                     transition: 'opacity 0.15s ease'
                                   }}
-                                  className="p-1.5 rounded-full bg-card/85 hover:bg-card text-text-muted hover:text-text border border-border/50 shadow-xs cursor-pointer shrink-0 self-center hover:scale-110 active:scale-95"
+                                  className="p-1.5 rounded-full bg-card/85 hover:bg-card text-text-muted hover:text-text border border-border/50 shadow-xs cursor-pointer shrink-0 self-center hover:scale-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
                                   title="Reagir com emoji"
                                   aria-label="Reagir com emoji"
                                 >
@@ -4950,16 +5111,21 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
         />
       )}
 
-      {deleteConfirmTarget && (
-        <div
-          className="fixed inset-0 flex items-center justify-center z-50 p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-150"
-          onClick={() => setDeleteConfirmTarget(null)}
-        >
+      {deleteConfirmTarget &&
+        createPortal(
           <div
-            className="rounded-3xl bg-card border border-border/60 p-6 flex flex-col items-center text-center max-w-[280px] w-full shadow-2xl space-y-3.5 select-none animate-in zoom-in-95 duration-150"
-            onClick={(e) => e.stopPropagation()}
+            className="absolute inset-0 flex items-center justify-center z-50 p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-150"
+            onClick={() => setDeleteConfirmTarget(null)}
           >
-            <h3 className="text-base font-bold text-text leading-snug">
+            <div
+              ref={deleteDialogRef}
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="wa-delete-confirm-title"
+              className="rounded-3xl bg-card border border-border/60 p-6 flex flex-col items-center text-center max-w-[280px] w-full shadow-2xl space-y-3.5 select-none animate-in zoom-in-95 duration-150"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h3 id="wa-delete-confirm-title" className="text-base font-bold text-text leading-snug">
               {deleteConfirmTarget.messages.length > 1
                 ? t('page.delete_confirm_multiple', {
                   count: deleteConfirmTarget.messages.length,
@@ -4975,7 +5141,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                 <button
                   type="button"
                   onClick={() => handleDeleteMessages(deleteConfirmTarget.messages, true)}
-                  className="w-full py-2.5 px-4 rounded-full border border-border/50 text-error hover:bg-error/15 font-semibold text-xs tracking-wide transition-colors cursor-pointer"
+                  className="w-full py-2.5 px-4 rounded-full border border-border/50 text-error hover:bg-error/15 font-semibold text-xs tracking-wide transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
                 >
                   {t('page.delete_for_everyone', { defaultValue: 'Apagar para todos' })}
                 </button>
@@ -4984,22 +5150,24 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
               <button
                 type="button"
                 onClick={() => handleDeleteMessages(deleteConfirmTarget.messages, false)}
-                className="w-full py-2.5 px-4 rounded-full border border-border/50 text-accent hover:bg-accent/15 font-semibold text-xs tracking-wide transition-colors cursor-pointer"
+                className="w-full py-2.5 px-4 rounded-full border border-border/50 text-accent hover:bg-accent/15 font-semibold text-xs tracking-wide transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
               >
                 {t('page.delete_for_me', { defaultValue: 'Apagar para mim' })}
               </button>
 
               <button
+                ref={deleteCancelButtonRef}
                 type="button"
                 onClick={() => setDeleteConfirmTarget(null)}
-                className="text-accent hover:text-accent/80 font-semibold text-xs pt-1 transition-colors cursor-pointer"
+                className="text-accent hover:text-accent/80 font-semibold text-xs pt-1 transition-colors cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
               >
                 {t('page.cancel', { defaultValue: 'Cancelar' })}
               </button>
             </div>
           </div>
-        </div>
-      )}
+          </div>,
+          resolveOverlayRoot()
+        )}
       {reactionPicker && (
         <ReactionPicker
           x={reactionPicker.x}
