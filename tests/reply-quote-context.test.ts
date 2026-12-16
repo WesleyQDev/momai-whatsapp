@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { generateWAMessage } from '@whiskeysockets/baileys'
+// @ts-expect-error -- legacy CommonJS module uses module.exports, not ES exports
 import utils from '../worker-utils'
 
 const { resolveReplyQuoted } = utils as any
@@ -23,12 +24,12 @@ describe('reply quote reaches the Baileys proto (contextInfo)', () => {
       userJid: me,
       messageId: 'MSG1',
       quoted
-    })
+    } as any)
 
-    const contextInfo = wa.message.extendedTextMessage.contextInfo
-    expect(contextInfo.stanzaId).toBe('3EB0ABC')
-    expect(contextInfo.participant).toBe(contact)
-    expect(contextInfo.quotedMessage).toEqual({ conversation: 'pergunta' })
+    const contextInfo = wa.message?.extendedTextMessage?.contextInfo
+    expect(contextInfo?.stanzaId).toBe('3EB0ABC')
+    expect(contextInfo?.participant).toBe(contact)
+    expect(contextInfo?.quotedMessage).toEqual({ conversation: 'pergunta' })
   })
 
   it('attaches contextInfo with the group participant when replying in a group', async () => {
@@ -43,12 +44,12 @@ describe('reply quote reaches the Baileys proto (contextInfo)', () => {
       userJid: me,
       messageId: 'MSG2',
       quoted
-    })
+    } as any)
 
-    const contextInfo = wa.message.extendedTextMessage.contextInfo
-    expect(contextInfo.stanzaId).toBe('3EB0GRP')
-    expect(contextInfo.participant).toBe(participant)
-    expect(contextInfo.quotedMessage).toEqual({ conversation: 'no grupo' })
+    const contextInfo = wa.message?.extendedTextMessage?.contextInfo
+    expect(contextInfo?.stanzaId).toBe('3EB0GRP')
+    expect(contextInfo?.participant).toBe(participant)
+    expect(contextInfo?.quotedMessage).toEqual({ conversation: 'no grupo' })
   })
 
   it('sends no contextInfo when the quoted payload has no stanza id', async () => {
@@ -59,8 +60,8 @@ describe('reply quote reaches the Baileys proto (contextInfo)', () => {
       userJid: me,
       messageId: 'MSG3',
       quoted
-    })
+    } as any)
 
-    expect(wa.message.extendedTextMessage.contextInfo || null).toBeNull()
+    expect(wa.message?.extendedTextMessage?.contextInfo || null).toBeNull()
   })
 })

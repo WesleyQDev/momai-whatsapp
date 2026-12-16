@@ -197,9 +197,13 @@ export default function WhatsAppShareCard({
           )
         }
 
-        const rawContacts = Array.isArray(contactsRes?.contacts) ? contactsRes.contacts : []
-        const rawGroups = Array.isArray(contactsRes?.groups) ? contactsRes.groups : []
-        const combined: ContactItem[] = [...rawContacts, ...rawGroups].filter((c: any) => {
+        const rawContacts: ContactItem[] = Array.isArray(contactsRes?.contacts)
+          ? (contactsRes.contacts as ContactItem[])
+          : []
+        const rawGroups: ContactItem[] = Array.isArray(contactsRes?.groups)
+          ? (contactsRes.groups as ContactItem[])
+          : []
+        const combined: ContactItem[] = [...rawContacts, ...rawGroups].filter((c) => {
           if (!c?.id || isExcludedJid(c.id)) return false
           if (c.canSend === false) return false
           return true
@@ -208,7 +212,10 @@ export default function WhatsAppShareCard({
         // Map recent conversations order from history
         const recentOrder = new Map<string, number>()
         let rank = 0
-        for (const msg of historyRes?.history || []) {
+        const historyEntries: ShareHistoryEntry[] = Array.isArray(historyRes?.history)
+          ? (historyRes.history as ShareHistoryEntry[])
+          : []
+        for (const msg of historyEntries) {
           const jid = msg.replyJid || msg.jid
           if (jid && !recentOrder.has(jid)) {
             recentOrder.set(jid, rank)

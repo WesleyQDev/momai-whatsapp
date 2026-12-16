@@ -4,6 +4,7 @@ import {
   DEFAULT_CONNECTION_QR_TTL_SECONDS,
   resolveQrDeadline
 } from '../src/services/connectionQr'
+// @ts-expect-error -- legacy CommonJS module uses module.exports, not ES exports
 import utils from '../worker-utils'
 
 const {

@@ -37,6 +37,8 @@ interface HistoryResponse {
   }>
 }
 
+type HistoryItem = NonNullable<HistoryResponse['history']>[number]
+
 interface StatsResponse {
   ok?: boolean
   connected?: boolean
@@ -65,9 +67,12 @@ export function readCachedWidgetHistory(): WidgetHistoryMessage[] {
   try {
     const parsed: unknown = readUiValue<unknown>(UI_STORAGE_KEYS.cachedHistory, [])
     if (!Array.isArray(parsed)) return []
-    return parsed
-      .filter((item) => item && typeof (item as any).jid === 'string')
-      .map((item: any) => mapHistoryItem(item))
+    return (parsed as unknown[])
+      .filter((item): item is HistoryItem => {
+        if (!item || typeof item !== 'object') return false
+        return typeof (item as { jid?: unknown }).jid === 'string'
+      })
+      .map((item) => mapHistoryItem(item))
   } catch {
     return []
   }
@@ -242,7 +247,10 @@ export function groupLatestByConversation(
  * the server history answer is stale or empty. Returns null when the
  * payload carries nothing renderable (e.g. `message_sent` has no text).
  */
-export function mapEventToWidgetMessage(eventType: string, data: any): WidgetHistoryMessage | null {
+export function mapEventToWidgetMessage(
+  eventType: string,
+  data: ExtensionEventData | null | undefined
+): WidgetHistoryMessage | null {
   if (!data || typeof data !== 'object') return null
   if (eventType === 'message_sent') return null
   const jid = String(data.contactJid || data.senderJid || data.contact || '')
@@ -278,7 +286,7 @@ async function fetchAvatarsRemote(jids: string[]): Promise<Record<string, string
     toolName: 'get_avatars',
     args: { jids }
   })
-  const data = (res as any)?.data ?? res
+  const data = (res.data ?? res) as { avatars?: Record<string, unknown> }
   const avatars = data?.avatars
   if (!avatars || typeof avatars !== 'object') return {}
   const result: Record<string, string> = {}

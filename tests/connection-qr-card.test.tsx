@@ -2,10 +2,8 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { API_BASE, flush, sdkMocks } from './helpers/panel'
 
-const sdkMocks = vi.hoisted(() => ({
-  apiPost: vi.fn()
-}))
 
 const API_BASE = 'http://127.0.0.1:8050'
 
@@ -21,13 +19,6 @@ import { __emitExtensionEvent, __resetExtensionEvents } from './stubs/momai-even
 let container: HTMLDivElement
 let root: Root
 
-async function flush(): Promise<void> {
-  for (let i = 0; i < 5; i += 1) {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    })
-  }
-}
 
 function render(data?: Record<string, unknown>): void {
   act(() => {
@@ -40,7 +31,6 @@ function qrImg(): HTMLImageElement | null {
 }
 
 beforeEach(() => {
-  ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   __resetExtensionEvents()
   Object.defineProperty(window, 'api', {
     configurable: true,

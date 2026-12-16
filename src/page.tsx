@@ -10,7 +10,7 @@ import { api, COMMAND_PATH, EXTENSION_ID } from './services/api'
 import { CONNECTION_QR_CARD_TYPE } from './services/connectionQr'
 import { createSingleFlight, fetchQrOutcome, type QrRequestOutcome } from './services/qrRequest'
 import { resolveSocketTransition, resolveStatsTransition } from './services/disconnectTransition'
-import { useExtensionEvents } from './hooks/useExtensionEvents'
+import { useExtensionEvents, type ExtensionEvent } from './hooks/useExtensionEvents'
 import { useI18n } from './hooks/useI18n'
 import { usePresence } from './hooks/usePresence'
 import { useUnreadConversations } from './hooks/useUnreadConversations'
@@ -80,6 +80,7 @@ interface Message {
   isGroup?: boolean
   groupName?: string | null
   senderJid?: string
+  replyJid?: string
   profilePicUrl?: string | null
   quoted?: QuotedMessageInfo | null
   audio?: string
@@ -126,6 +127,7 @@ interface ConversationSummary {
   isGroup: boolean
   groupName: string | null
   profilePicUrl: string | null
+  lid?: string | null
 }
 
 function normalizeTimestamp(ts: number): number {
@@ -277,7 +279,7 @@ function buildContactsIndex(contacts?: WaContact[]): ContactsIndex {
 function getConversationGroupKey(msg: Message, contactsIndex?: ContactsIndex): string {
   const jid = msg.jid || ''
   const senderJid = msg.senderJid || ''
-  const replyJid = (msg as any).replyJid || ''
+  const replyJid = msg.replyJid || ''
 
   // Grupos sempre usam o JID limpo do grupo
   if (jid.endsWith('@g.us') || senderJid.endsWith('@g.us') || replyJid.endsWith('@g.us')) {
@@ -456,7 +458,7 @@ function buildConversationSummaries(history: Message[], contactsList?: WaContact
     let preferredJid =
       [...sorted]
         .reverse()
-        .map((m) => (m as any).replyJid || m.jid)
+        .map((m) => m.replyJid || m.jid)
         .find((j) => typeof j === 'string' && (isGroup ? j.endsWith('@g.us') : j.endsWith('@s.whatsapp.net')) && !j.includes(':')) ||
       (key.includes('@') ? key : lastMessage.jid)
 
@@ -516,7 +518,7 @@ function conversationLedgerItem(
   const aliases: Array<string | null | undefined> = [
     convo.jid,
     convo.lastMessage?.jid,
-    (convo.lastMessage as any)?.replyJid,
+    convo.lastMessage?.replyJid,
     convo.latestIncoming?.jid
   ]
   if (!convo.isGroup) {
@@ -853,7 +855,7 @@ export default function WhatsAppView() {
         lastMessageAt: 0
       }
       try {
-        const prevHist = (_stateCache as any)?.history
+        const prevHist = _stateCache.history
         if (Array.isArray(prevHist)) {
           const tcs = buildConversationSummaries(prevHist, paginatedContacts)
           const tc = tcs.find((c) => c.jid === convoJid || isSameChat(c.jid, convoJid))
@@ -894,7 +896,7 @@ export default function WhatsAppView() {
             return prev.filter((m) => {
               const isMsgGroup = Boolean(m.isGroup || m.jid?.endsWith('@g.us'))
               if (isConvoGroup || isMsgGroup) {
-                if (isSameChat(m.jid, convoJid) || isSameChat((m as any).replyJid || '', convoJid)) {
+                if (isSameChat(m.jid, convoJid) || isSameChat(m.replyJid || '', convoJid)) {
                   return false
                 }
                 return true
@@ -904,7 +906,7 @@ export default function WhatsAppView() {
               if (
                 isSameChat(m.jid, convoJid) ||
                 isSameChat(m.senderJid || '', convoJid) ||
-                isSameChat((m as any).replyJid || '', convoJid)
+                isSameChat(m.replyJid || '', convoJid)
               ) {
                 return false
               }
@@ -914,12 +916,12 @@ export default function WhatsAppView() {
           return prev.filter((m) => {
             const isMsgGroup = Boolean(m.isGroup || m.jid?.endsWith('@g.us'))
             if (isConvoGroup || isMsgGroup) {
-              return !isSameChat(m.jid, convoJid) && !isSameChat((m as any).replyJid || '', convoJid)
+              return !isSameChat(m.jid, convoJid) && !isSameChat(m.replyJid || '', convoJid)
             }
             return (
               !isSameChat(m.jid, convoJid) &&
               !isSameChat(m.senderJid || '', convoJid) &&
-              !isSameChat((m as any).replyJid || '', convoJid)
+              !isSameChat(m.replyJid || '', convoJid)
             )
           })
         })
@@ -981,7 +983,7 @@ export default function WhatsAppView() {
   }, [])
 
   const [toastMessage, setToastMessage] = useState<string | null>(null)
-  const toastTimeoutRef = useRef<any>(null)
+  const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg)
     if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current)
@@ -1167,7 +1169,9 @@ export default function WhatsAppView() {
     })
   }, [conversationSummaries, recentConversations, paginatedContacts, avatarByJid, pinnedJids])
 
-  const [presencePolicy, setPresencePolicy] = useState<any>(null)
+  interface PresenceRule { mode?: string; exceptions?: string[] }
+  interface PresencePolicy { online?: PresenceRule; lastSeen?: PresenceRule }
+  const [presencePolicy, setPresencePolicy] = useState<PresencePolicy | null>(null)
   const [presenceWhatsApp, setPresenceWhatsApp] = useState<Record<string, string> | null>(null)
   const [presenceExceptions, setPresenceExceptions] = useState<Record<'online' | 'lastSeen', string>>({
     online: '',
@@ -1175,7 +1179,7 @@ export default function WhatsAppView() {
   })
   const [presenceSaving, setPresenceSaving] = useState(false)
 
-  const applyPresencePolicy = useCallback((policy: any, whatsappPrivacy?: Record<string, string>) => {
+  const applyPresencePolicy = useCallback((policy: PresencePolicy | null | undefined, whatsappPrivacy?: Record<string, string>) => {
     setPresencePolicy(policy || null)
     if (whatsappPrivacy && typeof whatsappPrivacy === 'object') {
       setPresenceWhatsApp(whatsappPrivacy)
@@ -1566,14 +1570,14 @@ export default function WhatsAppView() {
           const isGroupMsg = Boolean(m.isGroup || m.jid?.endsWith('@g.us'))
           if (isGroupMsg) {
             return !deletedJids.some(
-              (d) => isSameChat(m.jid, d) || isSameChat((m as any).replyJid || '', d)
+              (d) => isSameChat(m.jid, d) || isSameChat(m.replyJid || '', d)
             )
           }
           return !deletedJids.some(
             (d) =>
               isSameChat(m.jid, d) ||
               isSameChat(m.senderJid || '', d) ||
-              isSameChat((m as any).replyJid || '', d)
+              isSameChat(m.replyJid || '', d)
           )
         })
         setHistory((prev) => mergeHistoryWithServer(prev, serverHistory))
@@ -1951,7 +1955,7 @@ export default function WhatsAppView() {
           jid,
           conversationJid: jid,
           replyJid: contextMsg.senderJid || jid,
-          lid: contextMsg.senderJid?.endsWith('@lid') ? contextMsg.senderJid : (convo as any).lid || undefined,
+          lid: contextMsg.senderJid?.endsWith('@lid') ? contextMsg.senderJid : convo.lid || undefined,
           altJids: [jid, contextMsg.senderJid, contactJid].filter(Boolean),
           message: contextMsg.text,
           initialDraft: initialDraft ?? undefined,
@@ -1967,8 +1971,8 @@ export default function WhatsAppView() {
           document: contextMsg.document,
           documentName: contextMsg.documentName,
           video: contextMsg.video,
-          gif: (contextMsg as Message).gif,
-          isGif: (contextMsg as Message).isGif
+          gif: contextMsg.gif,
+          isGif: contextMsg.isGif
         }
       }
     }
@@ -2189,7 +2193,7 @@ export default function WhatsAppView() {
               gif: d.gif,
               isGif: d.isGif
             }
-            ;(outgoingMsg as Message & { replyJid?: string }).replyJid = d.replyJid || jid
+            ;outgoingMsg.replyJid = d.replyJid || jid
             setHistory((prev) => {
               const key = getHistoryMessageKey(outgoingMsg)
               if (prev.some((m) => getHistoryMessageKey(m) === key)) return prev
@@ -2199,7 +2203,7 @@ export default function WhatsAppView() {
           }
         } else if (event.data?.type === 'messages_deleted' && event.data?.data) {
           const { timestamps, ids } = event.data.data
-          const tsSet = new Set((timestamps || []).map((t: any) => Number(t)))
+          const tsSet = new Set((timestamps || []).map((t: unknown) => Number(t)))
           const idSet = new Set((ids || []).filter(Boolean))
           setHistory((prev) =>
             prev.filter(
@@ -2310,7 +2314,7 @@ export default function WhatsAppView() {
           void loadStats()
           void loadPaginatedContacts(contactsPage, contactSearch)
           void loadPaginatedGroups(groupsPage, groupSearch)
-          void tryFinishContactSync(event.data?.count, event.data?.isFinal)
+          void tryFinishContactSync(event.data?.count as number | undefined, event.data?.isFinal)
           return
         } else if (event.eventType === 'contacts_updated') {
           if (explicitDisconnectRef.current) return
@@ -2355,7 +2359,7 @@ export default function WhatsAppView() {
                 gif: d.gif,
                 isGif: d.isGif
               }
-              ;(outgoingMsg as Message & { replyJid?: string }).replyJid = d.replyJid || jid
+              ;outgoingMsg.replyJid = d.replyJid || jid
               setHistory((prev) => {
                 const key = getHistoryMessageKey(outgoingMsg)
                 if (prev.some((m) => getHistoryMessageKey(m) === key)) return prev
@@ -2404,7 +2408,7 @@ export default function WhatsAppView() {
                 gif: d.gif,
                 isGif: d.isGif
               }
-              ;(incomingMsg as Message & { replyJid?: string }).replyJid = jid
+              ;incomingMsg.replyJid = jid
               setHistory((prev) => {
                 const key = getHistoryMessageKey(incomingMsg)
                 if (prev.some((m) => getHistoryMessageKey(m) === key)) return prev
@@ -3523,9 +3527,9 @@ export default function WhatsAppView() {
                     ? listMenu.preview
                     : listMenu.label)
                 if (textToShare) {
-                  const sdkAny = sdk as any
-                  if (sdkAny?.share?.open) {
-                    void sdkAny.share.open({ text: textToShare })
+                  const share = sdk.share
+                  if (share?.open) {
+                    void share.open({ text: textToShare })
                   } else if (typeof window !== 'undefined') {
                     window.dispatchEvent(
                       new CustomEvent('momai:share-open', {

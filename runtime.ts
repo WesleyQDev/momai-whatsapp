@@ -26,7 +26,17 @@ function _isInsideDir(rootDir, candidate) {
 module.exports = {
   tools: manifest.tools,
 
-  async execute({ content, context, args, toolName }) {
+  async execute({
+    content,
+    context,
+    args,
+    toolName
+  }: {
+    content?: unknown
+    context?: unknown
+    args?: Record<string, unknown>
+    toolName?: string
+  }) {
     // This is a fallback — for background skills, registry.js routes to sendToPersistent.
     // The background-worker.js handles tool execution and returns structured responses.
     // If this executes directly (no persistent worker), return a fallback error.

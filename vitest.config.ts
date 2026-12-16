@@ -8,6 +8,20 @@ const stub = (file: string): string =>
 // `momai:image-viewer`) that only exist inside the MomAI renderer bundle;
 // tests resolve them to stubs.
 export default defineConfig({
+  test: {
+    setupFiles: ['./tests/setup.ts'],
+    coverage: {
+      provider: 'v8',
+      include: ['worker-utils.ts', 'presence-privacy.ts'],
+      reporter: ['text'],
+      thresholds: {
+        lines: 85,
+        functions: 90,
+        branches: 70,
+        statements: 85
+      }
+    }
+  },
   resolve: {
     dedupe: ['react', 'react-dom'],
     alias: {

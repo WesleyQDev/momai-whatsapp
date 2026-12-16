@@ -2,11 +2,8 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { API_BASE, flush, sdkMocks } from './helpers/panel'
 
-const sdkMocks = vi.hoisted(() => ({
-  apiPost: vi.fn(),
-  llmComplete: vi.fn()
-}))
 
 vi.mock('momai:sdk', async () => {
   const React = await import('react')
@@ -47,21 +44,12 @@ vi.mock('momai:sdk', async () => {
 
 import WhatsAppNotificationCard from '../src/panel'
 
-const API_BASE = 'http://127.0.0.1:8050'
 
 let container: HTMLDivElement
 let root: Root
 
-async function flush(): Promise<void> {
-  for (let i = 0; i < 5; i += 1) {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    })
-  }
-}
 
 beforeEach(() => {
-  ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   sdkMocks.apiPost.mockReset().mockResolvedValue({ data: {} })
   sdkMocks.llmComplete.mockReset().mockResolvedValue({ text: '{"suggestions":[]}' })
   vi.stubGlobal(

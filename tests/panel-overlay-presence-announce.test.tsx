@@ -2,30 +2,15 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { API_BASE, flush, sdkMocks } from './helpers/panel'
 
-vi.mock('momai:sdk', () => ({
-  default: {
-    api: { post: vi.fn().mockResolvedValue({ data: {} }) },
-    llm: { complete: vi.fn().mockResolvedValue({ text: '{"suggestions":[]}' }) },
-    i18n: { getLocale: () => 'pt-BR' },
-    media: { url: (_extensionId: string, file: string) => `/extensions/momai-whatsapp/${file}` }
-  }
-}))
 
 import WhatsAppNotificationCard from '../src/panel'
 
-const API_BASE = 'http://127.0.0.1:8050'
 
 let container: HTMLDivElement
 let root: Root
 
-async function flush(): Promise<void> {
-  for (let i = 0; i < 5; i += 1) {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    })
-  }
-}
 
 function presenceCalls(fetchMock: ReturnType<typeof vi.fn>) {
   return fetchMock.mock.calls
@@ -38,7 +23,6 @@ function presenceCalls(fetchMock: ReturnType<typeof vi.fn>) {
 }
 
 beforeEach(() => {
-  ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   vi.stubGlobal(
     'fetch',
     vi.fn().mockResolvedValue(

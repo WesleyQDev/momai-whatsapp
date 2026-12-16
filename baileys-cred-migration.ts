@@ -29,13 +29,13 @@ const MAX_VAULT_FILE_B64_LEN = Math.ceil(MAX_VAULT_FILE_BYTES / 3) * 4
 // (slashes/colons already replaced, base64 ids may contain + and =).
 const SAFE_VAULT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._+=-]{0,199}\.json$/
 
-function _plainCredsPath(baseAuth) {
+function _plainCredsPath(baseAuth: string) {
   return path.join(baseAuth, 'creds.json')
 }
-function _encCredsPath(baseAuth) {
+function _encCredsPath(baseAuth: string) {
   return path.join(baseAuth, 'creds.json.enc')
 }
-function _vaultPath(baseAuth) {
+function _vaultPath(baseAuth: string) {
   return path.join(baseAuth, AUTH_VAULT_FILE)
 }
 
@@ -285,7 +285,7 @@ function createMigration(bridge) {
      *
      * Returns { status: 'ok' | 'noop' | 'failed' }.
      */
-    async migratePlainCredsToEncrypted(baseAuth) {
+    async migratePlainCredsToEncrypted(baseAuth: string) {
       const plainCreds = _plainCredsPath(baseAuth)
       const encCreds = _encCredsPath(baseAuth)
       try {
@@ -331,7 +331,7 @@ function createMigration(bridge) {
      * It is the only copy of the session; deleting it forces a fresh QR scan on
      * every startup, which looks like device-churn abuse and risks a WhatsApp ban.
      */
-    async decryptCredsForBaileys(baseAuth) {
+    async decryptCredsForBaileys(baseAuth: string) {
       const encCreds = _encCredsPath(baseAuth)
       const plainCreds = _plainCredsPath(baseAuth)
       try {
@@ -363,7 +363,7 @@ function createMigration(bridge) {
      * Returns { status: 'ok' | 'noop' | 'failed' }; `noop` when there is no plain
      * creds to encrypt (never a failure).
      */
-    async reEncryptCredsAfterBaileys(baseAuth) {
+    async reEncryptCredsAfterBaileys(baseAuth: string) {
       const plainCreds = _plainCredsPath(baseAuth)
       const encCreds = _encCredsPath(baseAuth)
       try {
@@ -403,7 +403,7 @@ function createMigration(bridge) {
      * restored if its identity matches the vault's creds. On failure the vault
      * is kept untouched so the session is not lost.
      */
-    async restoreAuthVault(baseAuth) {
+    async restoreAuthVault(baseAuth: string) {
       const encPath = _vaultPath(baseAuth)
       if (!fs.existsSync(encPath)) {
         return { restored: 0, encryptedPresent: false, failed: false, status: 'noop' }

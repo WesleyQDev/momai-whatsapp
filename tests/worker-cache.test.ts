@@ -1,11 +1,20 @@
 import { describe, it, expect } from 'vitest'
+// @ts-expect-error -- legacy CommonJS module uses module.exports, not ES exports
 import utils from '../worker-utils'
 
 const { cacheGet, cacheSet } = utils as any
 
-function makeMomai({ cacheValues = {}, storageValues = {}, withCache = true } = {}) {
-  const cacheStore = { ...cacheValues }
-  const storageStore = { ...storageValues }
+function makeMomai({
+  cacheValues = {},
+  storageValues = {},
+  withCache = true
+}: {
+  cacheValues?: Record<string, unknown>
+  storageValues?: Record<string, unknown>
+  withCache?: boolean
+} = {}) {
+  const cacheStore: Record<string, unknown> = { ...cacheValues }
+  const storageStore: Record<string, unknown> = { ...storageValues }
   const calls = { cacheGet: 0, cacheSet: 0, storageGet: 0, storageSet: 0 }
   const momai: any = {
     storage: {

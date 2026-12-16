@@ -20,7 +20,7 @@
 
 const SECURE_STORAGE_TIMEOUT_MS = 5000
 
-const pending = new Map()
+const pending = new Map<string, { resolve: (value: any) => void; timeout: ReturnType<typeof setTimeout> }>()
 let nextId = 1
 let lastError: string | null = null
 
@@ -40,11 +40,13 @@ function getLastSecureStorageError() {
 }
 
 if (typeof process !== 'undefined' && typeof process.on === 'function') {
-  process.on('message', (msg) => {
-    if (!msg || typeof msg !== 'object') return
+  process.on('message', (rawMsg) => {
+    if (!rawMsg || typeof rawMsg !== 'object') return
+    const msg = rawMsg as { type?: string; requestId?: string; ack?: any }
     if (
-      msg.type === 'secure-storage:encrypt-result' ||
-      msg.type === 'secure-storage:decrypt-result'
+      typeof msg.requestId === 'string' &&
+      (msg.type === 'secure-storage:encrypt-result' ||
+        msg.type === 'secure-storage:decrypt-result')
     ) {
       const handler = pending.get(msg.requestId)
       if (handler) {

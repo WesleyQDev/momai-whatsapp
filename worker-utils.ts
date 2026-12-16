@@ -76,9 +76,9 @@ const DOCUMENT_EXT_BY_MIME = {
  * assenta (resolve OU reject), e engole a rejeição tardia do perdedor para não
  * vazar unhandled-rejection.
  */
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number, errorMessage = 'timeout'): Promise<T> {
-  let timer = null
-  const timeoutPromise = new Promise<never>((_, reject) => {
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, errorMessage: any = 'timeout'): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const timeoutPromise = new Promise<never>((_: any, reject: any) => {
     timer = setTimeout(() => reject(new Error(errorMessage)), timeoutMs)
   })
   if (promise && typeof (promise as any).catch === 'function') {
@@ -97,7 +97,7 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, errorMessage = '
  * GRUPO: sessão do número no grupo dessincronizada, grupo não-participado ou
  * permissão (só admins). Mantém os erros que já são claros.
  */
-function friendlySendError(message, contact) {
+function friendlySendError(message: any, contact: any) {
   const m = String(message || '')
   const target = contact || 'destinatário'
 
@@ -177,7 +177,7 @@ function isSafeRetrySendError(err) {
  * @param {unknown} rawResult value returned by Baileys/sendMessage
  * @returns {Record<string, unknown>} tool result with `ok: true`
  */
-function buildSendSuccessResult(rawResult) {
+function buildSendSuccessResult(rawResult: any) {
   const base = rawResult && typeof rawResult === 'object' ? rawResult : {}
   return { ...base, ok: true }
 }
@@ -219,7 +219,7 @@ function buildConnectionQrCardResult({ connected = false, now = Date.now() } = {
   }
 }
 
-function _decodeB64(b64, label, maxBytes = MAX_IMAGE_BYTES) {
+function _decodeB64(b64: any, label: any, maxBytes: any = MAX_IMAGE_BYTES) {
   const approxBytes = Math.ceil((b64.length * 3) / 4)
   if (approxBytes > maxBytes) {
     throw new Error(
@@ -300,7 +300,7 @@ function _isPrivateIpv6(host) {
  * literal IPv4/IPv6 (including mapped/hex forms) and hostnames; DNS resolved
  * addresses are validated separately before downloads.
  */
-function isPrivateNetworkHost(hostname) {
+function isPrivateNetworkHost(hostname: any) {
   const host = String(hostname || '')
     .trim()
     .toLowerCase()
@@ -310,8 +310,8 @@ function isPrivateNetworkHost(hostname) {
   if (host === 'metadata.google.internal' || host === 'metadata.goog') return true
   const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
   if (ipv4) {
-    const parts = ipv4.slice(1).map((part) => Number(part))
-    if (parts.some((part) => part > 255)) return true
+    const parts = ipv4.slice(1).map((part: any) => Number(part))
+    if (parts.some((part: any) => part > 255)) return true
     const [a, b] = parts
     if (a === 0 || a === 10 || a === 127) return true
     if (a === 169 && b === 254) return true
@@ -331,7 +331,7 @@ function isPrivateNetworkHost(hostname) {
  * is invalid, not https, carries userinfo/custom port or points at the local
  * network (item 17).
  */
-function sanitizeRemoteMediaUrl(raw) {
+function sanitizeRemoteMediaUrl(raw: any) {
   if (typeof raw !== 'string' || !raw.trim()) return null
   let parsed
   try {
@@ -549,7 +549,7 @@ async function downloadRemoteMediaBuffer(rawUrl, maxBytes, opts: any = {}) {
 /**
  * True when `filePath` resolves to `baseDir` itself or a path inside it.
  */
-function isPathInside(filePath, baseDir) {
+function isPathInside(filePath: any, baseDir: any) {
   if (typeof filePath !== 'string' || !filePath.trim()) return false
   if (typeof baseDir !== 'string' || !baseDir.trim()) return false
   const path = require('path')
@@ -592,7 +592,7 @@ function isPathApproved(filePath, approvedPaths) {
  * the LLM; it must never read outside the extension storage (item 2).
  * Returns null when the path does not exist or is not a regular file.
  */
-function readConfinedFile(filePath, baseDir, maxBytes, label) {
+function readConfinedFile(filePath: any, baseDir: any, maxBytes: any, label: any) {
   if (typeof filePath !== 'string' || !filePath.trim()) return null
   if (typeof baseDir !== 'string' || !baseDir.trim()) {
     throw new Error(`${label}: caminho de arquivo não permitido`)
@@ -620,7 +620,7 @@ function readConfinedFile(filePath, baseDir, maxBytes, label) {
 }
 
 /** Image types WhatsApp renders inline; other files go through `document`. */
-const IMAGE_MIME_BY_EXT = {
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.png': 'image/png',
@@ -628,13 +628,13 @@ const IMAGE_MIME_BY_EXT = {
 }
 const IMAGE_EXT_RE = /\.(jpe?g|png|webp)$/i
 
-function imageMimeForPath(filePath) {
+function imageMimeForPath(filePath: any) {
   const path = require('path')
   return IMAGE_MIME_BY_EXT[path.extname(String(filePath || '')).toLowerCase()] || null
 }
 
 /** Strips the surrounding quotes some models add around file paths. */
-function stripPathQuotes(value) {
+function stripPathQuotes(value: any) {
   return String(value == null ? '' : value)
     .trim()
     .replace(/^"(.*)"$/, '$1')
@@ -647,7 +647,7 @@ function stripPathQuotes(value) {
  * or UNC), never a data URI, URL or base64 payload — raw base64 JPEG starts
  * with "/9j/" and must keep being decoded, not read as a path.
  */
-function looksLikeImagePath(value) {
+function looksLikeImagePath(value: any) {
   if (typeof value !== 'string') return false
   const raw = stripPathQuotes(value)
   if (!raw || raw.startsWith('data:') || /^https?:\/\//i.test(raw)) return false
@@ -665,7 +665,7 @@ function looksLikeImagePath(value) {
  * (`opts.approvedImagePaths`), and even then only image extensions within the
  * size cap are accepted. `threadId` is never treated as consent.
  */
-function readImageFile(filePath, opts: any = {}) {
+function readImageFile(filePath: any, opts: any = {}) {
   const allowedFileBase = typeof opts.allowedFileBase === 'string' ? opts.allowedFileBase : ''
   const maxBytes = Number(opts.maxBytes) || MAX_IMAGE_BYTES
   const target = stripPathQuotes(filePath)
@@ -706,16 +706,16 @@ function readImageFile(filePath, opts: any = {}) {
  * confined paths run untouched. The ruleId scopes "allow always" to the
  * folder, so prints coming from the same place only ask once.
  */
-function evaluateMediaPathPolicy(args, storageDir) {
+function evaluateMediaPathPolicy(args: any, storageDir: any) {
   const source = args && typeof args === 'object' ? args : {}
-  const candidates = []
-  const push = (value) => {
+  const candidates: string[] = []
+  const push = (value: any) => {
     if (looksLikeImagePath(value)) candidates.push(stripPathQuotes(value))
   }
   push(source.image)
   if (Array.isArray(source.images)) source.images.forEach(push)
   push(source.media)
-  const outside = candidates.filter((value) => !isPathInside(value, storageDir))
+  const outside = candidates.filter((value: any) => !isPathInside(value, storageDir))
   if (outside.length === 0) return { policy: 'allow' }
   const path = require('path')
   const first = outside[0]
@@ -742,7 +742,7 @@ const MEDIA_MAX_TOTAL_BYTES = 500 * 1024 * 1024
  * touches the extension storage dir — never the user's real WhatsApp (item 8).
  */
 function pruneMediaDirectories(
-  storageDir,
+  storageDir: any,
   opts: { now?: number; maxAgeMs?: number; maxTotalBytes?: number } = {}
 ) {
   const fsSync = require('fs')
@@ -785,9 +785,9 @@ function pruneMediaDirectories(
     }
   }
 
-  let total = survivors.reduce((sum, file) => sum + file.size, 0)
+  let total = survivors.reduce((sum: any, file: any) => sum + file.size, 0)
   if (total > maxTotalBytes) {
-    survivors.sort((a, b) => a.mtimeMs - b.mtimeMs)
+    survivors.sort((a: any, b: any) => a.mtimeMs - b.mtimeMs)
     for (const file of survivors) {
       if (total <= maxTotalBytes) break
       try {
@@ -814,7 +814,7 @@ function pruneMediaDirectories(
  * only read when the host explicitly approved the path/folder for this call
  * (`opts.approvedImagePaths`), never from conversation/thread context.
  */
-function buildMessageContent(message, image, sticker = null, gif = null, document = null, opts: any = {}) {
+function buildMessageContent(message: any, image: any, sticker: any = null, gif: any = null, document: any = null, opts: any = {}) {
   const allowedFileBase = typeof opts.allowedFileBase === 'string' ? opts.allowedFileBase : ''
   if (sticker) {
     let buffer
@@ -1003,7 +1003,7 @@ function buildMessageContent(message, image, sticker = null, gif = null, documen
  * Sanitiza nomes de arquivo vindos de IDs de mensagem (podem conter `/`, `\`,
  * `..`, etc.) para nunca montar paths fora do diretório de áudio.
  */
-function sanitizeMediaFilename(input, fallback = 'media') {
+function sanitizeMediaFilename(input: any, fallback: any = 'media') {
   const cleaned = String(input || '')
     .replace(/[^A-Za-z0-9._-]/g, '')
     .replace(/^\.+/, '')
@@ -1277,14 +1277,14 @@ async function collectStreamWithLimit(stream, maxBytes, label = 'mídia') {
  * Só consulta o WhatsApp para números crus/desconhecidos (sem '@' e fora do
  * cache local), onde a validação de "número registrado" realmente importa.
  */
-function shouldCheckWhatsAppExistence(contact, jid, waContacts) {
+function shouldCheckWhatsAppExistence(contact: any, jid: any, waContacts: any) {
   if (!jid || typeof jid !== 'string') return false
   if (jid.endsWith('@g.us') || jid.endsWith('@lid')) return false
   // Input já era um JID completo → destino já resolvido pelo app.
   if (typeof contact === 'string' && contact.includes('@')) return false
   const rawDigits = jid.split('@')[0].replace(/\D/g, '')
   if (!rawDigits) return false
-  const known = Object.values<any>(waContacts || {}).some((c) => {
+  const known = Object.values<any>(waContacts || {}).some((c: any) => {
     if (!c) return false
     const cId = String(c.id || '')
     const cLid = String(c.lid || '')
@@ -1320,12 +1320,12 @@ const DEFAULT_YIELD_CHUNK_SIZE = 50
  * Preserva ordem e resultado: mesma sequência de chamadas, mesmos side effects.
  * `continue` do for original vira `return` na callback.
  */
-async function forEachYield(items, fn, chunkSize = DEFAULT_YIELD_CHUNK_SIZE) {
+async function forEachYield(items: any, fn: any, chunkSize: any = DEFAULT_YIELD_CHUNK_SIZE) {
   if (!items) return
   for (let i = 0; i < items.length; i++) {
     fn(items[i], i)
     if (i > 0 && i % chunkSize === 0) {
-      await new Promise((resolve) => setImmediate(resolve))
+      await new Promise((resolve: any) => setImmediate(resolve))
     }
   }
 }
@@ -1337,7 +1337,7 @@ async function forEachYield(items, fn, chunkSize = DEFAULT_YIELD_CHUNK_SIZE) {
  * o nome cru (sem '@') quando não resolveu — o chamador decide entre retry
  * (sync ainda populando) ou erro claro.
  */
-function resolveJidForSending(contact, ctx: any = {}) {
+function resolveJidForSending(contact: any, ctx: any = {}) {
   const waContacts: any = ctx.waContacts || {}
   const contactNames: any = ctx.contactNames || {}
   const resolveDisplayName: any = ctx.resolveDisplayName || ((_c: any, jid: any) => jid)
@@ -1357,7 +1357,7 @@ function resolveJidForSending(contact, ctx: any = {}) {
   // numérico, que NÃO é um telefone real. Fabricar um @s.whatsapp.net a partir
   // desse valor gera um JID inexistente. Para esses, devolve o JID @lid, que o
   // Baileys aceita como destinatário. (MOM-117)
-  const getPhoneJidFromContact = (c) => {
+  const getPhoneJidFromContact = (c: any) => {
     if (!c) return null
     if (c.id && c.id.endsWith('@g.us')) return c.id
     if (c.id && c.id.endsWith('@lid')) return c.lid || c.id
@@ -1372,13 +1372,13 @@ function resolveJidForSending(contact, ctx: any = {}) {
 
 
   // Helper to find a contact in waContacts by key (ID, phone, LID, or LID digits)
-  const findWaContactByKeyOrDigits = (keyStr) => {
+  const findWaContactByKeyOrDigits = (keyStr: any) => {
     if (!keyStr) return null
     const cleanKey = String(keyStr).trim()
     const rawDigits = cleanKey.replace(/\D/g, '')
 
     return Object.values<any>(waContacts).find(
-      (c) =>
+      (c: any) =>
         c.id === cleanKey ||
         c.phone === cleanKey ||
         c.lid === cleanKey ||
@@ -1394,8 +1394,8 @@ function resolveJidForSending(contact, ctx: any = {}) {
   // the contact's LID device for the actual Signal session.
   if (jid.endsWith('@lid')) {
     const phoneMatched =
-      Object.values<any>(waContacts).find((c) => c.lid === jid && !c.id.endsWith('@lid')) ||
-      Object.values<any>(waContacts).find((c) => c.lid === jid)
+      Object.values<any>(waContacts).find((c: any) => c.lid === jid && !c.id.endsWith('@lid')) ||
+      Object.values<any>(waContacts).find((c: any) => c.lid === jid)
     const phoneJid = getPhoneJidFromContact(phoneMatched)
     if (phoneJid) return phoneJid
     return jid // fallback
@@ -1725,7 +1725,7 @@ function resolveRecipientForSending(contact, ctx: any = {}) {
  * são queries de paridade com o WA Web que o worker refaz sob demanda. O mesmo
  * vale para `presence update requests` com timeout logo após o open.
  */
-function isBenignBaileysLog(msgText, detail) {
+function isBenignBaileysLog(msgText: any, detail: any) {
   const msg = String(msgText || '')
   const det = String(detail || '')
   const isPostOpenQuery = /init queries|presence update requests/i.test(msg)
@@ -1738,7 +1738,7 @@ function isBenignBaileysLog(msgText, detail) {
  * `handleMessagesUpsert` alongside conversation/sticker/gif/audio so photos
  * are not dropped before history and `whatsapp_notification` events.
  */
-function isImageMessage(innerMsg) {
+function isImageMessage(innerMsg: any) {
   return !!innerMsg?.imageMessage
 }
 
@@ -1748,7 +1748,7 @@ function isImageMessage(innerMsg) {
  * gate (`message`/`text` required) opens. Matches the existing `[Sticker]` /
  * `[GIF]` / audio placeholders.
  */
-function getImageNotificationText(innerMsg) {
+function getImageNotificationText(innerMsg: any) {
   const caption = innerMsg?.imageMessage?.caption
   if (typeof caption === 'string' && caption.trim().length > 0) return caption
   return '📷 Foto'
@@ -1759,7 +1759,7 @@ function getImageNotificationText(innerMsg) {
  * `handleMessagesUpsert` alongside the other media kinds so documents reach
  * history and `whatsapp_notification` events instead of being dropped.
  */
-function isDocumentMessage(innerMsg) {
+function isDocumentMessage(innerMsg: any) {
   return !!innerMsg?.documentMessage
 }
 
@@ -1768,7 +1768,7 @@ function isDocumentMessage(innerMsg) {
  * present, otherwise the original filename, otherwise a non-empty placeholder
  * so the overlay gate (`message`/`text` required) opens.
  */
-function getDocumentNotificationText(innerMsg) {
+function getDocumentNotificationText(innerMsg: any) {
   const caption = innerMsg?.documentMessage?.caption
   if (typeof caption === 'string' && caption.trim().length > 0) return caption
   const fileName = innerMsg?.documentMessage?.fileName
@@ -1782,7 +1782,7 @@ function getDocumentNotificationText(innerMsg) {
  * the dir (absolute paths, `..` segments, separators) so `open_document`
  * can never be pointed at arbitrary files.
  */
-function resolveDocumentPath(storageDir, filename) {
+function resolveDocumentPath(storageDir: any, filename: any) {
   if (typeof storageDir !== 'string' || storageDir.length === 0) return null
   if (typeof filename !== 'string' || filename.length === 0) return null
   if (filename.includes('/') || filename.includes('\\')) return null
@@ -1801,7 +1801,7 @@ function resolveDocumentPath(storageDir, filename) {
  * `handleMessagesUpsert` alongside the other media kinds so plain videos reach
  * history and `whatsapp_notification` events instead of being dropped.
  */
-function isVideoMessage(innerMsg) {
+function isVideoMessage(innerMsg: any) {
   return !!innerMsg?.videoMessage && !innerMsg.videoMessage.gifPlayback
 }
 
@@ -1811,7 +1811,7 @@ function isVideoMessage(innerMsg) {
  * gate (`message`/`text` required) opens. Matches the existing photo/audio
  * placeholders.
  */
-function getVideoNotificationText(innerMsg) {
+function getVideoNotificationText(innerMsg: any) {
   const caption = innerMsg?.videoMessage?.caption
   if (typeof caption === 'string' && caption.trim().length > 0) return caption
   return '🎥 Vídeo'
@@ -1820,7 +1820,7 @@ function getVideoNotificationText(innerMsg) {
 /**
  * True when the unwrapped message carries a GIF playback video.
  */
-function isGifMessage(innerMsg) {
+function isGifMessage(innerMsg: any) {
   return !!innerMsg?.videoMessage?.gifPlayback
 }
 
@@ -1828,7 +1828,7 @@ function isGifMessage(innerMsg) {
  * Notification text for an incoming GIF message: keeps the sender caption when
  * present, otherwise falls back to '[GIF]' placeholder so the overlay gate opens.
  */
-function getGifNotificationText(innerMsg) {
+function getGifNotificationText(innerMsg: any) {
   const caption = innerMsg?.videoMessage?.caption
   if (typeof caption === 'string' && caption.trim().length > 0) return caption
   return '[GIF]'
@@ -1840,7 +1840,7 @@ function getGifNotificationText(innerMsg) {
  * carries every recent photo/document of that chat — the overlay remounts per
  * notification, so the panel cannot accumulate them in local state.
  */
-function getRecentChatMedia(history, replyJid, limit = 10) {
+function getRecentChatMedia(history: any, replyJid: any, limit: any = 10) {
   if (!Array.isArray(history) || !replyJid) return []
   const items = []
   for (const entry of history) {
@@ -1868,7 +1868,7 @@ function getRecentChatMedia(history, replyJid, limit = 10) {
  * `stream errored out` line. This helper prefers `err/error` and falls back
  * to `node.attrs.code + child tag` (e.g. `code=440 reason=conflict`).
  */
-function summarizeBaileysDetail(source) {
+function summarizeBaileysDetail(source: any) {
   if (!source || typeof source !== 'object') return ''
   const fromErr =
     source.err?.message ||
@@ -1886,8 +1886,8 @@ function summarizeBaileysDetail(source) {
   }
   const content = Array.isArray(node.content) ? node.content : []
   const tags = content
-    .map((child) => child && child.tag)
-    .filter((tag) => typeof tag === 'string' && tag.length > 0)
+    .map((child: any) => child && child.tag)
+    .filter((tag: any) => typeof tag === 'string' && tag.length > 0)
   if (tags.length > 0) parts.push(`reason=${tags.join(',')}`)
   if (typeof attrs.text === 'string' && attrs.text.length > 0) {
     parts.push(`text=${attrs.text.slice(0, 120)}`)
@@ -1901,7 +1901,7 @@ function summarizeBaileysDetail(source) {
  * older hosts only have `momai.storage`. Reads check the cache first and
  * promote a legacy storage value on hit, so one upgrade moves the data.
  */
-function hasExtensionCache(momai) {
+function hasExtensionCache(momai: any) {
   return !!(
     momai &&
     momai.cache &&
@@ -1910,7 +1910,7 @@ function hasExtensionCache(momai) {
   )
 }
 
-async function cacheGet(momai, key) {
+async function cacheGet(momai: any, key: any) {
   if (hasExtensionCache(momai)) {
     let hit = null
     try {
@@ -1932,7 +1932,7 @@ async function cacheGet(momai, key) {
   return momai.storage.get(key)
 }
 
-async function cacheSet(momai, key, value) {
+async function cacheSet(momai: any, key: any, value: any) {
   if (hasExtensionCache(momai)) {
     await momai.cache.set(key, value)
     return
@@ -1946,23 +1946,23 @@ const HISTORY_RETENTION_MS = 90 * 24 * 60 * 60 * 1000
 const CONTACTS_COLLECTION = 'contacts'
 const CONTACTS_LIST_LIMIT = 5000
 
-function contactKey(phone, jid) {
+function contactKey(phone: any, jid: any) {
   return `${phone || ''}:${jid}`
 }
 
-function defaultContactSortKey(jid, contact) {
+function defaultContactSortKey(jid: any, contact: any) {
   const candidate =
     (contact && (contact.name || contact.notify || contact.phone)) || (jid || '').split('@')[0] || jid || ''
   return String(candidate).toLowerCase()
 }
 
-function hasCollections(momai) {
+function hasCollections(momai: any) {
   return Boolean(
     momai && momai.collections && typeof momai.collections.insert === 'function'
   )
 }
 
-function logHistory(momai, message) {
+function logHistory(momai: any, message: any) {
   try {
     momai.log(message)
   } catch {}
@@ -2020,7 +2020,7 @@ async function listAllCollection(momai, name, opts: Record<string, any> = {}, pa
  * refused so another account's history can never surface before pairing.
  */
 async function loadHistoryMessages(
-  momai,
+  momai: any,
   opts: { sources?: Array<string | { key: string; phone?: string | null }>; phone?: string | null } = {}
 ) {
   const { sources = [], phone = null } = opts
@@ -2070,11 +2070,11 @@ async function loadHistoryMessages(
 }
 
 /** Deletes records older than the retention window. */
-async function pruneHistoryMessages(momai, olderThanMs = HISTORY_RETENTION_MS) {
+async function pruneHistoryMessages(momai: any, olderThanMs: any = HISTORY_RETENTION_MS) {
   if (!hasCollections(momai)) return { removed: 0 }
   try {
     return await momai.collections.clear(MESSAGES_COLLECTION, { olderThanMs })
-  } catch (e) {
+  } catch (e: any) {
     logHistory(momai, `pruneHistoryMessages: ${e.message}`)
     return { removed: 0 }
   }
@@ -2108,7 +2108,7 @@ function isSameChat(a: string, b: string): boolean {
  * Deletes all messages matching target JIDs from collections and legacy KV sources.
  */
 async function deleteHistoryMessages(
-  momai,
+  momai: any,
   targetJids: string[],
   opts: { sources?: Array<string | { key: string; phone?: string | null }>; phone?: string | null } = {}
 ) {
@@ -2131,7 +2131,7 @@ async function deleteHistoryMessages(
           let matches = false
           if (rowIsGroup) {
             matches = targetJids.some(
-              (target) =>
+              (target: any) =>
                 isSameChat(target, rowJid) ||
                 isSameChat(target, rowReply) ||
                 target === rowJid ||
@@ -2139,7 +2139,7 @@ async function deleteHistoryMessages(
             )
           } else {
             matches = targetJids.some(
-              (target) =>
+              (target: any) =>
                 isSameChat(target, rowJid) ||
                 isSameChat(target, rowSender) ||
                 isSameChat(target, rowReply) ||
@@ -2169,14 +2169,14 @@ async function deleteHistoryMessages(
     try {
       const saved = await momai.storage.get(key)
       if (Array.isArray(saved) && saved.length > 0) {
-        const filtered = saved.filter((row) => {
+        const filtered = saved.filter((row: any) => {
           const rowJid = row.jid || ''
           const rowSender = row.senderJid || ''
           const rowReply = row.replyJid || ''
           const rowIsGroup = Boolean(row.isGroup || rowJid.endsWith('@g.us'))
           if (rowIsGroup) {
             const matches = targetJids.some(
-              (target) =>
+              (target: any) =>
                 isSameChat(target, rowJid) ||
                 isSameChat(target, rowReply) ||
                 target === rowJid ||
@@ -2185,7 +2185,7 @@ async function deleteHistoryMessages(
             return !matches
           }
           const matches = targetJids.some(
-            (target) =>
+            (target: any) =>
               isSameChat(target, rowJid) ||
               isSameChat(target, rowSender) ||
               isSameChat(target, rowReply) ||
@@ -2259,13 +2259,13 @@ async function loadContacts(momai, { sources = [], phone = null } = {}) {
     } catch {}
     if (!saved || typeof saved !== 'object' || Object.keys(saved).length === 0) continue
     const filteredSaved = Object.fromEntries(
-      Object.entries(saved).filter(([jid]) => !jid.endsWith('@lid'))
+      Object.entries(saved).filter(([jid]: any) => !jid.endsWith('@lid'))
     )
     if (hasCollections(momai)) {
       try {
         await momai.collections.upsertMany(
           CONTACTS_COLLECTION,
-          Object.entries(filteredSaved).map(([jid, contact]) => {
+          Object.entries(filteredSaved).map(([jid, contact]: any) => {
             const body = ((contact ?? {}) as Record<string, unknown>) || {}
             return {
               ...body,
@@ -2297,8 +2297,8 @@ async function loadContacts(momai, { sources = [], phone = null } = {}) {
  * callers fall back to the in-memory path.
  */
 async function fetchContactPage(
-  momai,
-  { phone = null, groupsOnly = false, limit = 20, offset = 0 } = {}
+  momai: any,
+  { phone = null, groupsOnly = false, limit = 20, offset = 0 }: any = {}
 ) {
   if (!hasCollections(momai)) return null
   const pickPhone = typeof phone === 'string' ? phone.trim() : ''
@@ -2316,9 +2316,9 @@ async function fetchContactPage(
       momai.collections.count(CONTACTS_COLLECTION, { where })
     ])
     const contacts = (Array.isArray(rows) ? rows : [])
-      .filter((row) => row && typeof row.id === 'string' && !row.id.endsWith('@lid'))
+      .filter((row: any) => row && typeof row.id === 'string' && !row.id.endsWith('@lid'))
       .slice(0, limit)
-      .map((row) => {
+      .map((row: any) => {
         const body = { ...(row || {}) }
         delete body._rowId
         delete body._key
@@ -2327,7 +2327,7 @@ async function fetchContactPage(
         return body
       })
     return { contacts, total: counted.count }
-  } catch (e) {
+  } catch (e: any) {
     logHistory(momai, `fetchContactPage: ${e.message}`)
     return null
   }
@@ -2337,7 +2337,7 @@ async function fetchContactPage(
  * Server-side contact search over indexed text fields. Returns stripped
  * bodies in rank order, or null when collections are unavailable.
  */
-async function searchContacts(momai, { phone = null, query = '', limit = 100 } = {}) {
+async function searchContacts(momai: any, { phone = null, query = '', limit = 100 }: any = {}) {
   if (!hasCollections(momai)) return null
   const pickPhone = typeof phone === 'string' ? phone.trim() : ''
   if (!pickPhone) return null
@@ -2347,8 +2347,8 @@ async function searchContacts(momai, { phone = null, query = '', limit = 100 } =
       limit
     })
     return (Array.isArray(rows) ? rows : [])
-      .filter((row) => row && typeof row.id === 'string' && !row.id.endsWith('@lid'))
-      .map((row) => {
+      .filter((row: any) => row && typeof row.id === 'string' && !row.id.endsWith('@lid'))
+      .map((row: any) => {
         const body = { ...(row || {}) }
         delete body._rowId
         delete body._key
@@ -2356,7 +2356,7 @@ async function searchContacts(momai, { phone = null, query = '', limit = 100 } =
         delete body.created_at
         return body
       })
-  } catch (e) {
+  } catch (e: any) {
     logHistory(momai, `searchContacts: ${e.message}`)
     return null
   }
@@ -2366,7 +2366,7 @@ async function searchContacts(momai, { phone = null, query = '', limit = 100 } =
  * Deletes unscoped rows left by a persist that ran before the phone was
  * known. The next sync re-inserts them stamped, so nothing is lost.
  */
-async function rekeyContacts(momai) {
+async function rekeyContacts(momai: any) {
   if (!hasCollections(momai)) return { removed: 0 }
   try {
     const rows = await listAllCollection(momai, CONTACTS_COLLECTION)
@@ -2382,7 +2382,7 @@ async function rekeyContacts(momai) {
       removed += 1
     }
     return { removed }
-  } catch (e) {
+  } catch (e: any) {
     logHistory(momai, `rekeyContacts: ${e.message}`)
     return { removed: 0 }
   }
@@ -2395,7 +2395,7 @@ async function rekeyContacts(momai) {
  * talks to storage. Returns the new snapshot plus stats.
  */
 async function syncContacts(
-  momai,
+  momai: any,
   { phone = null, map = {}, snapshot = null, sortKeyFor = null }: { phone?: string | null; map?: Record<string, any>; snapshot?: string | null; sortKeyFor?: ((jid: string, contact: any) => string) | null } = {}
 ) {
   const empty = { snapshot: snapshot || '{}', stats: { upserted: 0, removed: 0 } }
@@ -2439,9 +2439,9 @@ async function syncContacts(
     }
   }
   const changed = Object.entries(stamped)
-    .filter(([jid, serialized]) => previous[jid] !== serialized)
-    .map(([, serialized]) => JSON.parse(serialized))
-  const removedKeys = Object.keys(previous).filter((jid) => !(jid in stamped))
+    .filter(([jid, serialized]: any) => previous[jid] !== serialized)
+    .map(([, serialized]: any) => JSON.parse(serialized))
+  const removedKeys = Object.keys(previous).filter((jid: any) => !(jid in stamped))
   let upserted = 0
   let removed = 0
   try {
@@ -2472,7 +2472,7 @@ async function syncContacts(
  * Bounded-parallel map preserving input order. Network fan-out without
  * stampeding the phone connection.
  */
-async function mapWithConcurrency(items, limit, fn) {
+async function mapWithConcurrency(items: any, limit: any, fn: any) {
   const list = Array.isArray(items) ? items : []
   const workers = Math.min(Math.max(Number(limit) || 1, 1), list.length || 1)
   const results = new Array(list.length)
@@ -2510,12 +2510,12 @@ function createIpcMomai(
 ) {
   let seq = 0
   const pending = new Map()
-  const notify = (message) => {
+  const notify = (message: any) => {
     try {
       if (typeof log === 'function') log(message)
     } catch {}
   }
-  onResponse((msg) => {
+  onResponse((msg: any) => {
     if (!msg || msg.type !== 'storage-response' || !msg.requestId) return
     const entry = pending.get(msg.requestId)
     if (!entry) return
@@ -2530,8 +2530,8 @@ function createIpcMomai(
       entry.resolve(result.value)
     }
   })
-  function call(method, args) {
-    return new Promise((resolve, reject) => {
+  function call(method: any, args: any) {
+    return new Promise((resolve: any, reject: any) => {
       const requestId = `s${Date.now()}.${seq++}`
       const timer = setTimeout(() => {
         pending.delete(requestId)
@@ -2541,17 +2541,17 @@ function createIpcMomai(
       pending.set(requestId, { resolve, reject, timer })
       try {
         send({ type: 'storage-request', requestId, method, args, extensionId: 'momai-whatsapp' })
-      } catch (e) {
+      } catch (e: any) {
         pending.delete(requestId)
         clearTimeout(timer)
         reject(e)
       }
     })
   }
-  const area = (prefix, methods) =>
-    Object.fromEntries(methods.map((name) => [name, (...args) => call(`${prefix}.${name}`, args)]))
+  const area = (prefix: any, methods: any) =>
+    Object.fromEntries(methods.map((name: any) => [name, (...args: any) => call(`${prefix}.${name}`, args)]))
   return {
-    log: (message) => notify(message),
+    log: (message: any) => notify(message),
     sendEvent: () => {},
     sendStructuredResponse: () => {},
     storage: {
@@ -2568,7 +2568,7 @@ function createIpcMomai(
  * True when the remote JID carries a WhatsApp Status (story) update.
  * Baileys delivers stories as `status@broadcast`.
  */
-function isStatusUpdate(remoteJid) {
+function isStatusUpdate(remoteJid: any) {
   if (typeof remoteJid !== 'string' || remoteJid.length === 0) return false
   return remoteJid === 'status@broadcast' || remoteJid.endsWith('@broadcast')
 }
@@ -2578,7 +2578,7 @@ function isStatusUpdate(remoteJid) {
  * Channel posts are broadcast-style content, not conversations; Baileys
  * delivers them as `<id>@newsletter`.
  */
-function isChannelUpdate(remoteJid) {
+function isChannelUpdate(remoteJid: any) {
   if (typeof remoteJid !== 'string' || remoteJid.length === 0) return false
   return remoteJid.endsWith('@newsletter')
 }
@@ -2589,7 +2589,7 @@ function isChannelUpdate(remoteJid) {
  * status stories and WhatsApp Channel posts; regular chats and groups are
  * never suppressed.
  */
-function shouldSuppressStatusOrChannelUpdate(remoteJid, statusNotificationsDisabled) {
+function shouldSuppressStatusOrChannelUpdate(remoteJid: any, statusNotificationsDisabled: any) {
   if (!isStatusUpdate(remoteJid) && !isChannelUpdate(remoteJid)) return false
   return Boolean(statusNotificationsDisabled)
 }
@@ -2599,7 +2599,7 @@ function shouldSuppressStatusOrChannelUpdate(remoteJid, statusNotificationsDisab
  * everything else keeps the default conversation target. Falls back to
  * the default when the author cannot be resolved.
  */
-function resolveNotificationReplyJid(remoteJid, resolvedSenderJid, defaultReplyJid) {
+function resolveNotificationReplyJid(remoteJid: any, resolvedSenderJid: any, defaultReplyJid: any) {
   if (
     isStatusUpdate(remoteJid) &&
     typeof resolvedSenderJid === 'string' &&
@@ -2614,7 +2614,7 @@ function resolveNotificationReplyJid(remoteJid, resolvedSenderJid, defaultReplyJ
  * Spoken alert for a status update. Names the status so it never sounds
  * like a regular chat message.
  */
-function getStatusTtsText(opts) {
+function getStatusTtsText(opts: any) {
   const input = opts || {}
   const isNoteToSelf = Boolean(input.isNoteToSelf)
   const isPhoneNumber = Boolean(input.isPhoneNumber)
@@ -2652,7 +2652,7 @@ const EMOJI_STRIP_REGEX =
  * from a string, normalizing whitespace so TTS can read the text cleanly without
  * reading emoji names or code points out loud.
  */
-function stripEmojis(text) {
+function stripEmojis(text: any) {
   if (typeof text !== 'string') return ''
   return text
     .replace(EMOJI_STRIP_REGEX, '')
@@ -2664,7 +2664,7 @@ function stripEmojis(text) {
 /**
  * Returns true only if the message contains one or more emojis and no other text characters.
  */
-function isOnlyEmojiMessage(message) {
+function isOnlyEmojiMessage(message: any) {
   if (typeof message !== 'string') return false
   const trimmed = message.trim()
   return (
@@ -2677,7 +2677,7 @@ function isOnlyEmojiMessage(message) {
 /**
  * Checks if a string contains exclusively a phone number.
  */
-function isPhoneNumberString(str) {
+function isPhoneNumberString(str: any) {
   if (typeof str !== 'string') return false
   const digitsOnly = str.replace(/\D/g, '')
   return digitsOnly.length >= 7 && /^\+?[\d\s\-()]+$/.test(str.trim())
@@ -2693,7 +2693,7 @@ function isPhoneNumberString(str) {
  * - Group messages announce who sent them and in which group:
  *   "contato X no grupo Y enviou [X]" instead of "Grupo Y enviou [X]".
  */
-function getNotificationTtsText(opts) {
+function getNotificationTtsText(opts: any) {
   const input = opts || {}
   const notifContact = String(input.contact || '').trim() || 'Desconhecido'
   const notifSenderName = typeof input.senderName === 'string' ? input.senderName.trim() : ''
@@ -2889,7 +2889,7 @@ function getNotificationTtsText(opts) {
  * a plain reply would show up as an unrelated message. Returns null when
  * the status message is no longer cached or the context is malformed.
  */
-function resolveStatusReplyQuoted(statusContext, storedMessage) {
+function resolveStatusReplyQuoted(statusContext: any, storedMessage: any) {
   if (!statusContext || typeof statusContext !== 'object') return null
   const stanzaId =
     typeof statusContext.stanzaId === 'string' ? statusContext.stanzaId.trim() : ''
@@ -2903,7 +2903,7 @@ function resolveStatusReplyQuoted(statusContext, storedMessage) {
 /**
  * Resolves the `quoted` payload used to answer a standard WhatsApp message.
  */
-function resolveReplyQuoted(quoted, targetJid, isGroup = false, cachedProto = null) {
+function resolveReplyQuoted(quoted: any, targetJid: any, isGroup: any = false, cachedProto: any = null) {
   if (!quoted) return null
   const id = typeof quoted === 'string' ? quoted : quoted.id || quoted.stanzaId
   if (!id) return null
@@ -2970,7 +2970,7 @@ function resolveReplyQuoted(quoted, targetJid, isGroup = false, cachedProto = nu
 /**
  * Extracts quoted message info from a Baileys inner message contextInfo.
  */
-function extractQuotedMessage(innerMsg) {
+function extractQuotedMessage(innerMsg: any) {
   if (!innerMsg || typeof innerMsg !== 'object') return null
   const contextInfo =
     innerMsg?.extendedTextMessage?.contextInfo ||
@@ -3085,7 +3085,7 @@ function shouldFetchGroups(
  */
 const HISTORY_OVERLAY_PRESENCE_TTL_MS = 15 * 1000
 
-function cleanHistoryOverlayJid(jid) {
+function cleanHistoryOverlayJid(jid: any) {
   const raw = String(jid || '').trim()
   if (!raw) return ''
   if (raw.includes(':') && raw.includes('@')) {
@@ -3095,20 +3095,20 @@ function cleanHistoryOverlayJid(jid) {
   return raw
 }
 
-function noteHistoryOverlayPresence(store, jid, now = Date.now()) {
+function noteHistoryOverlayPresence(store: any, jid: any, now: any = Date.now()) {
   const key = cleanHistoryOverlayJid(jid)
   if (!key) return false
   store.set(key, Number(now) || Date.now())
   return true
 }
 
-function removeHistoryOverlayPresence(store, jid) {
+function removeHistoryOverlayPresence(store: any, jid: any) {
   const key = cleanHistoryOverlayJid(jid)
   if (!key) return false
   return store.delete(key)
 }
 
-function isHistoryOverlayOpen(store, now = Date.now(), ttlMs = HISTORY_OVERLAY_PRESENCE_TTL_MS) {
+function isHistoryOverlayOpen(store: any, now: any = Date.now(), ttlMs: any = HISTORY_OVERLAY_PRESENCE_TTL_MS) {
   const at = Number(now) || Date.now()
   let open = false
   for (const [key, lastSeen] of store) {
@@ -3126,7 +3126,7 @@ function isHistoryOverlayOpen(store, now = Date.now(), ttlMs = HISTORY_OVERLAY_P
  * tolerante a sufixo de device/telefone). Mensagem desse chat já está sendo
  * vista ao vivo: não gera badge (bolinha) nem entra no card NOVA.
  */
-function isHistoryOverlayOpenFor(store, jid, now = Date.now(), ttlMs = HISTORY_OVERLAY_PRESENCE_TTL_MS) {
+function isHistoryOverlayOpenFor(store: any, jid: any, now: any = Date.now(), ttlMs: any = HISTORY_OVERLAY_PRESENCE_TTL_MS) {
   const target = cleanHistoryOverlayJid(jid)
   if (!target) return false
   const at = Number(now) || Date.now()
@@ -3149,14 +3149,14 @@ function isHistoryOverlayOpenFor(store, jid, now = Date.now(), ttlMs = HISTORY_O
  * A naive `replace(/[^0-9]/g, '')` would include the `:30` device and miss the
  * Signal session files (`session-<user>.<device>.json`).
  */
-function normalizeJidUser(jid) {
+function normalizeJidUser(jid: any) {
   if (!jid) return ''
   const userPart = String(jid).split('@')[0].split(':')[0]
   return userPart.replace(/[^0-9]/g, '')
 }
 
 /** True for the Baileys/libsignal decryption-failure messages we throttle. */
-function isDecryptFailureDetail(detail) {
+function isDecryptFailureDetail(detail: any) {
   return /Bad MAC|No matching sessions|No session record|failed to decrypt|no session found/i.test(
     String(detail || '')
   )
@@ -3169,7 +3169,7 @@ function isDecryptFailureDetail(detail) {
  *
  * Returns the self LID JID (`<user>@lid`) or null when no repair is allowed.
  */
-function shouldRepairSelfLid(detail, key, meLid) {
+function shouldRepairSelfLid(detail: any, key: any, meLid: any) {
   if (!/Bad MAC|No matching sessions/i.test(String(detail || ''))) return null
   if (!key || key.fromMe !== true) return null
   const lidUser = normalizeJidUser(meLid)
@@ -3183,8 +3183,8 @@ function shouldRepairSelfLid(detail, key, meLid) {
  * the Baileys file lock; callers must never unlink session files directly
  * while the socket is open.
  */
-function buildSessionClearKeys(jid, sessionFileNames = [], altJid = null) {
-  const keys = {}
+function buildSessionClearKeys(jid: any, sessionFileNames: any = [], altJid: any = null) {
+  const keys: Record<string, null> = {}
   const allowedUsers = new Set(
     [normalizeJidUser(jid), normalizeJidUser(altJid)].filter(Boolean)
   )
@@ -3210,12 +3210,12 @@ function buildSessionClearKeys(jid, sessionFileNames = [], altJid = null) {
  * occurrence. The caller still owns the time-based cooldown and the actual
  * session clear, so repeated retries cannot cause a clear storm.
  */
-function createDecryptFailureTracker({ threshold = 3, maxEntries = 500 } = {}) {
+function createDecryptFailureTracker({ threshold = 3, maxEntries = 500 }: any = {}) {
   const counts = new Map()
   const step = Math.max(1, Number(threshold) || 1)
   const max = Math.max(1, Number(maxEntries) || 1)
   return {
-    record(id) {
+    record(id: any) {
       const key = String(id || '').trim() || 'unknown'
       const next = (counts.get(key) || 0) + 1
       counts.set(key, next)
@@ -3225,7 +3225,7 @@ function createDecryptFailureTracker({ threshold = 3, maxEntries = 500 } = {}) {
       }
       return next % step === 0
     },
-    reset(id) {
+    reset(id: any) {
       counts.delete(String(id || '').trim() || 'unknown')
     },
     clear() {
@@ -3243,14 +3243,14 @@ function createDecryptFailureTracker({ threshold = 3, maxEntries = 500 } = {}) {
  * `windowMs`; `exhausted` means the caller should stop and surface a re-pair
  * hint instead of clearing again.
  */
-function createRepairBudget({ max = 2, windowMs = 60 * 60 * 1000 } = {}) {
+function createRepairBudget({ max = 2, windowMs = 60 * 60 * 1000 }: any = {}) {
   const attempts = new Map()
   const limit = Math.max(1, Number(max) || 1)
   const window = Math.max(1, Number(windowMs) || 1)
   return {
-    tryAcquire(key, now = Date.now()) {
+    tryAcquire(key: any, now: any = Date.now()) {
       const id = String(key || '').trim() || 'unknown'
-      const recent = (attempts.get(id) || []).filter((ts) => now - ts < window)
+      const recent = (attempts.get(id) || []).filter((ts: any) => now - ts < window)
       if (recent.length >= limit) {
         attempts.set(id, recent)
         return { allowed: false, exhausted: true, attempts: recent.length }
@@ -3259,7 +3259,7 @@ function createRepairBudget({ max = 2, windowMs = 60 * 60 * 1000 } = {}) {
       attempts.set(id, recent)
       return { allowed: true, exhausted: false, attempts: recent.length }
     },
-    reset(key) {
+    reset(key: any) {
       attempts.delete(String(key || '').trim() || 'unknown')
     },
     clear() {

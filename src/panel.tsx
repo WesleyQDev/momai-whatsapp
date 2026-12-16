@@ -46,6 +46,7 @@ import { useWindowDrag } from './utils/windowDrag'
 import ContextMenu from './components/ContextMenu'
 import MediaPicker from './components/MediaPicker'
 import { QuotedMessage } from './components/QuotedMessage'
+import type { QuotedMessageInfo } from './utils/quoteDisplay'
 import { copyTextToClipboard } from './utils/clipboard'
 import { getApiBaseUrl, tryGetApiBaseUrl } from './utils/apiBase'
 import { isSafeAvatarUrl, isSafeGifUrl, isSafeMediaUrl } from './utils/mediaUrl'
@@ -1037,11 +1038,6 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   })
 
   const [inputContextMenu, setInputContextMenu] = useState<{ x: number; y: number } | null>(null)
-  const [participantContextMenu, setParticipantContextMenu] = useState<{
-    x: number
-    y: number
-    participant: Participant
-  } | null>(null)
   const [messageContextMenu, setMessageContextMenu] = useState<{
     x: number
     y: number
@@ -1605,7 +1601,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   const handleInputContextMenu = useCallback((e: React.MouseEvent) => {
     const isDesktop =
       typeof window !== 'undefined' &&
-      Boolean((window as any).momaiAPI && !(window as any).momaiAPI?.isWeb?.())
+      Boolean(window.momaiAPI && !window.momaiAPI?.isWeb?.())
     if (isDesktop) {
       return
     }
@@ -1651,14 +1647,13 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
     // custom "Colar" menu item always throws DOMException while Ctrl+V
     // (trusted paste event with clipboardData) keeps working.
     try {
-      const sdkRead = (sdk as any)?.clipboard?.read
-      const apiRead =
-        (window as any)?.api?.readClipboard || (window as any)?.momaiAPI?.readClipboard
-      if (typeof sdkRead === 'function' || typeof apiRead === 'function') {
-        const result = await (typeof sdkRead === 'function'
-          ? (sdk as any).clipboard.read()
-          : (window as any)?.api?.readClipboard?.() ??
-          (window as any)?.momaiAPI?.readClipboard?.())
+      const sdkClipboard = sdk.clipboard
+      const apiRead = window.api?.readClipboard || window.momaiAPI?.readClipboard
+      if (sdkClipboard?.read || typeof apiRead === 'function') {
+        const result = await (sdkClipboard?.read
+          ? sdkClipboard.read()
+          : window.api?.readClipboard?.() ??
+          window.momaiAPI?.readClipboard?.())
         if (result?.ok) {
           if (result.type === 'image' && result.dataUrl) {
             rememberLocalAttachmentUrl(result.dataUrl)
@@ -2090,8 +2085,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   useEffect(() => {
     const el = cardRef.current
     const setSize =
-      (window as any).momaiAPI?.setOverlaySize ||
-      (window as any).api?.setOverlaySize
+      window.momaiAPI?.setOverlaySize ||
+      window.api?.setOverlaySize
     if (!el || typeof setSize !== 'function') return
 
     const CARD_BASE_WIDTH = showHistoryView ? 560 : 320
@@ -2123,7 +2118,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   }, [])
 
   const isEventForCurrentChat = useCallback(
-    (eventData: any): boolean => {
+    (eventData: ExtensionEventData | null | undefined): boolean => {
       if (!eventData || typeof eventData !== 'object') return false
 
       const chatJids = [
@@ -2186,7 +2181,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   )
 
   useExtensionEvents({
-    onEvent: (event: any) => {
+    onEvent: (event: ExtensionEvent) => {
       // O bridge `momai:events` entrega `{ eventType, data }` (ver page.tsx e
       // widgets). Versões antigas do painel liam `event.type`, o que fazia o
       // overlay aberto nunca receber mensagens novas. Aceita ambos.
@@ -2222,7 +2217,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
         if (eventContactJid && !isSameChat(String(eventContactJid), activeChatJid)) return
 
         const status = event.data?.status
-        if (status) setVoiceStatus(status)
+        if (status) setVoiceStatus(status as 'idle' | 'listening' | 'detected' | 'complete' | 'error' | 'timeout')
 
         if (status === 'complete' && event.data?.text) {
           setCustomText(event.data.text)
@@ -3317,7 +3312,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                               opening={openingFile === data.document}
                               onOpen={() => {
                                 notifyConversationRead()
-                                openDocument(data.document, data.documentName || data.document)
+                                openDocument(data.document!, data.documentName || data.document!)
                               }}
                             />
                           ) : null}
@@ -3953,9 +3948,9 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                   messageContextMenu.message.documentName ||
                   ''
                 if (textToShare) {
-                  const sdkAny = sdk as any
-                  if (sdkAny?.share?.open) {
-                    void sdkAny.share.open({ text: textToShare })
+                  const share = sdk.share
+                  if (share?.open) {
+                    void share.open({ text: textToShare })
                   } else if (typeof window !== 'undefined') {
                     window.dispatchEvent(
                       new CustomEvent('momai:share-open', {
@@ -4236,7 +4231,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   )
 }
 
-export function WhatsAppReconnectCard({ data }: { data: any }) {
+export function WhatsAppReconnectCard({ data }: { data: WhatsAppReconnectCardData }) {
   const { t } = useI18n()
   const onClose = data?.onClose || (() => { })
   const qr = data?.qr

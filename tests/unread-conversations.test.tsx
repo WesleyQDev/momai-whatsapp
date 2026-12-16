@@ -29,7 +29,7 @@ async function mount(seed: string[] = []) {
     root.render(<Harness seed={seed} />)
   })
   if (!api) throw new Error('hook did not mount')
-  return api
+  return api as HookApi
 }
 
 beforeEach(() => {
@@ -61,10 +61,7 @@ describe('useUnreadConversations clears the same chat across JID variants', () =
   it('treats the canonical JID as read when checking variants', async () => {
     const hook = await mount(['5511999999999@s.whatsapp.net'])
 
-    let current: HookApi | null = null
-    await act(async () => {
-      current = api
-    })
+    const current = api
 
     expect(current?.isUnread('5511999999999:7@s.whatsapp.net')).toBe(true)
   })
