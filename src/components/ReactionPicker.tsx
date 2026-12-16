@@ -6,6 +6,7 @@ import {
   ClockIcon
 } from '@heroicons/react/24/outline'
 import { EMOJI_CATEGORIES, isFlagEmoji, getEmojiTwemojiUrl } from '../data/emojis'
+import { useI18n } from '../hooks/useI18n'
 
 export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏']
 
@@ -101,6 +102,12 @@ export default function ReactionPicker({
   onSelectReaction,
   onClose
 }: ReactionPickerProps): React.ReactElement | null {
+  const { t } = useI18n()
+  const categoryLabel = (id: string, fallback: string): string => {
+    const key = 'media.category_' + id
+    const value = t(key)
+    return value === key ? fallback : value
+  }
   const containerRef = useRef<HTMLDivElement>(null)
   const scrollAreaRef = useRef<HTMLDivElement>(null)
   const categoryRefs = useRef<Record<string, HTMLDivElement | null>>({})
@@ -254,8 +261,8 @@ export default function ReactionPicker({
           className={`w-7 h-7 rounded-full flex items-center justify-center text-text-muted hover:text-text hover:bg-card-hover transition-colors cursor-pointer ml-1 ${
             showExtended ? 'bg-card-hover text-accent' : ''
           }`}
-          title={showExtended ? 'Menos reações' : 'Mais emojis'}
-          aria-label={showExtended ? 'Menos reações' : 'Mais emojis'}
+          title={showExtended ? t('reaction.less') : t('reaction.more')}
+          aria-label={showExtended ? t('reaction.less') : t('reaction.more')}
         >
           {showExtended ? (
             <XMarkIcon className="w-4 h-4" />
@@ -286,7 +293,7 @@ export default function ReactionPicker({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Pesquisar emoji..."
+              placeholder={t('media.search_emoji')}
               className="w-full bg-transparent text-text placeholder:text-text-muted/60 focus:outline-none text-xs"
               autoFocus
             />
@@ -311,7 +318,7 @@ export default function ReactionPicker({
                   className={`p-1.5 rounded-lg text-sm hover:bg-input transition-all cursor-pointer ${
                     activeCategory === 'recent' ? 'text-accent border-b-2 border-accent' : 'text-text-muted'
                   }`}
-                  title="Recentes"
+                  title={t('media.recents')}
                 >
                   <ClockIcon className="w-3.5 h-3.5" />
                 </button>
@@ -324,7 +331,7 @@ export default function ReactionPicker({
                   className={`p-1 rounded-lg hover:bg-input transition-all cursor-pointer ${
                     activeCategory === cat.id ? 'text-accent border-b-2 border-accent' : 'text-text-muted hover:text-text'
                   }`}
-                  title={cat.name}
+                  title={categoryLabel(cat.id, cat.name)}
                 >
                   {renderCategoryIcon(cat.id)}
                 </button>
@@ -340,11 +347,11 @@ export default function ReactionPicker({
             {filteredEmojis ? (
               <div>
                 <p className="text-[10px] font-semibold text-text-muted mb-1 px-1">
-                  Resultados ({filteredEmojis.length})
+                  {t('media.search_results', { count: filteredEmojis.length })}
                 </p>
                 {filteredEmojis.length === 0 ? (
                   <p className="text-xs text-text-muted/70 py-6 text-center">
-                    Nenhum emoji encontrado
+                    {t('media.no_emoji', { query: search })}
                   </p>
                 ) : (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(8, minmax(0, 1fr))', gap: '3px' }}>
@@ -377,7 +384,7 @@ export default function ReactionPicker({
                   <div ref={(el) => { categoryRefs.current['recent'] = el }}>
                     <p className="text-[10px] font-semibold text-text-muted mb-1 px-1 flex items-center gap-1">
                       <ClockIcon className="w-3 h-3 text-text-muted" />
-                      Recentes
+                      {t('media.recents')}
                     </p>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(8, minmax(0, 1fr))', gap: '3px' }}>
                       {recentEmojis.map((emoji, idx) => (
@@ -409,7 +416,7 @@ export default function ReactionPicker({
                     ref={(el) => { categoryRefs.current[cat.id] = el }}
                   >
                     <p className="text-[10px] font-semibold text-text-muted mb-1 px-1">
-                      {cat.name}
+                      {categoryLabel(cat.id, cat.name)}
                     </p>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(8, minmax(0, 1fr))', gap: '3px' }}>
                       {cat.emojis.map((item, idx) => (

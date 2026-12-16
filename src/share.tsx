@@ -11,6 +11,7 @@ import {
   CheckIcon
 } from '@heroicons/react/24/outline'
 import ContactAvatar from './components/ContactAvatar'
+import { useI18n } from './hooks/useI18n'
 import { getApiBaseUrl } from './utils/apiBase'
 
 interface ShareProps {
@@ -42,6 +43,7 @@ export default function WhatsAppShareCard({
   onBack,
   onSuccess
 }: ShareProps): React.JSX.Element {
+  const { t } = useI18n()
   const initialText = useMemo(() => {
     const parts: string[] = []
     if (payload.title) parts.push(`*${payload.title}*`)
@@ -219,11 +221,11 @@ export default function WhatsAppShareCard({
   const handleSend = async () => {
     const target = (selectedContact?.id || selectedContact?.jid || contactQuery).trim()
     if (!target) {
-      setErrorMessage('Informe ou selecione um contato ou grupo.')
+      setErrorMessage(t('share.error_no_contact'))
       return
     }
     if (!message.trim() && (!payload.files || payload.files.length === 0)) {
-      setErrorMessage('Digite uma mensagem para enviar.')
+      setErrorMessage(t('share.error_no_message'))
       return
     }
 
@@ -232,7 +234,7 @@ export default function WhatsAppShareCard({
 
     try {
       const base = getApiBaseUrl()
-      if (!base) throw new Error('Servidor da extensão não encontrado.')
+      if (!base) throw new Error(t('share.error_no_server'))
 
       const args: Record<string, any> = {
         contact: target,
@@ -266,10 +268,10 @@ export default function WhatsAppShareCard({
           onSuccess?.()
         }, 1200)
       } else {
-        setErrorMessage(resData?.error || 'Não foi possível enviar a mensagem no WhatsApp.')
+        setErrorMessage(resData?.error || t('share.error_send_failed'))
       }
     } catch (err: any) {
-      setErrorMessage(err?.message || 'Erro ao comunicar com o WhatsApp.')
+      setErrorMessage(err?.message || t('share.error_communicate'))
     } finally {
       setSending(false)
     }
@@ -281,8 +283,8 @@ export default function WhatsAppShareCard({
         <div className="w-14 h-14 rounded-full bg-success/15 text-success flex items-center justify-center">
           <CheckCircleIcon className="w-8 h-8" />
         </div>
-        <h3 className="text-base font-semibold text-text">Enviado no WhatsApp!</h3>
-        <p className="text-xs text-text-muted">Sua mensagem foi enviada com sucesso.</p>
+        <h3 className="text-base font-semibold text-text">{t('share.sent_title')}</h3>
+        <p className="text-xs text-text-muted">{t('share.sent_subtitle')}</p>
       </div>
     )
   }
@@ -295,11 +297,11 @@ export default function WhatsAppShareCard({
       {/* Seletor de Contatos: Top 3 + Botão Mais (Grid fixo sem scroll) */}
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <label className="text-xs font-medium text-text-muted">Para quem enviar:</label>
+          <label className="text-xs font-medium text-text-muted">{t('share.recipient_label')}</label>
           {selectedContact && (
             <span className="text-[11px] text-[#25D366] font-medium flex items-center gap-1">
               <CheckIcon className="w-3.5 h-3.5" />
-              Destinatário selecionado
+              {t('share.recipient_selected')}
             </span>
           )}
         </div>
@@ -320,12 +322,12 @@ export default function WhatsAppShareCard({
               style={{ gridColumn: 'span 4' }}
             >
               <ArrowPathIcon className="w-3.5 h-3.5 animate-spin" />
-              <span>Carregando contatos recentes...</span>
+              <span>{t('share.loading_contacts')}</span>
             </div>
           ) : (
             <>
               {recentContacts.map((c) => {
-                const name = c.name || c.phone || c.id || 'Contato'
+                const name = c.name || c.phone || c.id || t('share.contact_fallback')
                 const isSelected = selectedContact?.id === c.id
 
                 return (
@@ -387,7 +389,7 @@ export default function WhatsAppShareCard({
                 onClick={() => setShowAllContacts(!showAllContacts)}
                 className="flex flex-col items-center gap-1.5 group cursor-pointer focus:outline-none"
                 style={{ minWidth: 0, width: '100%' }}
-                title={showAllContacts ? 'Recolher contatos' : 'Ver todos os contatos'}
+                title={showAllContacts ? t('share.collapse_contacts') : t('share.show_all_contacts')}
               >
                 <div
                   className={`w-12 h-12 rounded-full border border-dashed flex items-center justify-center shrink-0 transition-all ${
@@ -412,7 +414,7 @@ export default function WhatsAppShareCard({
                     display: 'block'
                   }}
                 >
-                  {showAllContacts ? 'Fechar' : 'Mais'}
+                  {showAllContacts ? t('share.close') : t('share.more')}
                 </span>
               </button>
             </>
@@ -436,7 +438,7 @@ export default function WhatsAppShareCard({
                 </div>
                 <div className="text-[10px] text-text-muted truncate">
                   {selectedContact.isGroup
-                    ? 'Grupo'
+                    ? t('share.group')
                     : selectedContact.phone || selectedContact.id.split('@')[0]}
                 </div>
               </div>
@@ -445,7 +447,7 @@ export default function WhatsAppShareCard({
               type="button"
               onClick={() => setSelectedContact(null)}
               className="p-1 text-text-muted hover:text-text rounded transition-colors cursor-pointer"
-              title="Trocar contato"
+              title={t('share.change_contact')}
             >
               <XMarkIcon className="w-4 h-4" />
             </button>
@@ -460,7 +462,7 @@ export default function WhatsAppShareCard({
                 type="text"
                 value={contactQuery}
                 onChange={(e) => setContactQuery(e.target.value)}
-                placeholder="Buscar contato ou digitar número..."
+                placeholder={t('share.search_placeholder')}
                 className="w-full pl-8 pr-8 py-1.5 bg-input border border-border rounded-lg text-xs text-text placeholder:text-text-muted/60 focus:outline-none focus:border-border-hover transition-colors"
                 autoFocus
               />
@@ -479,7 +481,7 @@ export default function WhatsAppShareCard({
             <div className="max-h-40 overflow-y-auto space-y-1 pr-1 custom-scrollbar">
               {filteredAllContacts.length > 0 ? (
                 filteredAllContacts.map((c) => {
-                  const name = c.name || c.phone || c.id || 'Contato'
+                  const name = c.name || c.phone || c.id || t('share.contact_fallback')
                   const isSelected = selectedContact?.id === c.id
                   return (
                     <button
@@ -509,13 +511,13 @@ export default function WhatsAppShareCard({
                             {name}
                           </div>
                           <div className="text-[10px] text-text-muted truncate">
-                            {c.isGroup ? 'Grupo' : c.phone || c.id.split('@')[0]}
+                            {c.isGroup ? t('share.group') : c.phone || c.id.split('@')[0]}
                           </div>
                         </div>
                       </div>
                       {c.isGroup && (
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-text-muted shrink-0">
-                          Grupo
+                          {t('share.group')}
                         </span>
                       )}
                     </button>
@@ -532,11 +534,11 @@ export default function WhatsAppShareCard({
                   className="w-full flex items-center gap-2 p-2 rounded-lg hover:bg-input border border-dashed border-border text-xs text-text text-left cursor-pointer"
                 >
                   <UserIcon className="w-4 h-4 text-text-muted" />
-                  <span>Enviar para "{contactQuery.trim()}"</span>
+                  <span>{t('share.send_to', { name: contactQuery.trim() })}</span>
                 </button>
               ) : (
                 <div className="py-3 text-center text-xs text-text-muted">
-                  Nenhum contato encontrado
+                  {t('share.no_contacts')}
                 </div>
               )}
             </div>
@@ -546,12 +548,12 @@ export default function WhatsAppShareCard({
 
       {/* Mensagem / Conteúdo */}
       <div className="space-y-1.5 flex-1 flex flex-col">
-        <label className="text-xs font-medium text-text-muted">Mensagem:</label>
+        <label className="text-xs font-medium text-text-muted">{t('share.message_label')}</label>
         <textarea
           ref={textareaRef}
           value={message}
           onChange={(e) => setMessage(e.target.value)}
-          placeholder="Digite a mensagem para compartilhar..."
+          placeholder={t('share.message_placeholder')}
           className="w-full p-3 bg-input border border-border rounded-lg text-xs text-text placeholder:text-text-muted/60 focus:outline-none focus:border-accent/60 leading-relaxed overflow-y-auto"
           style={{ minHeight: '130px', maxHeight: '280px', resize: 'none' }}
         />
@@ -564,7 +566,7 @@ export default function WhatsAppShareCard({
           <span className="text-xs text-text truncate">
             {payload.files.length === 1
               ? payload.files[0].name
-              : `${payload.files.length} arquivos anexados`}
+              : t('share.files_attached', { count: payload.files.length })}
           </span>
         </div>
       )}
@@ -584,7 +586,7 @@ export default function WhatsAppShareCard({
           disabled={sending}
           className="px-4 py-2 text-xs font-medium text-text-muted hover:text-text hover:bg-input border border-border rounded-lg transition-colors cursor-pointer"
         >
-          Voltar
+          {t('share.back')}
         </button>
 
         <button
@@ -605,12 +607,12 @@ export default function WhatsAppShareCard({
           {sending ? (
             <>
               <ArrowPathIcon className="w-4 h-4 animate-spin" />
-              <span>Enviando...</span>
+              <span>{t('share.sending')}</span>
             </>
           ) : (
             <>
               <PaperAirplaneIcon className="w-4 h-4" />
-              <span>Enviar no WhatsApp</span>
+              <span>{t('share.send')}</span>
             </>
           )}
         </button>

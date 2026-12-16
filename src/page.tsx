@@ -3542,7 +3542,7 @@ export default function WhatsAppView() {
               <svg className={`w-4 h-4 ${generatingQr ? 'animate-spin' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
               </svg>
-              <span>{generatingQr ? 'Gerando...' : qrUrl ? 'Gerar Novo QR Code' : 'Gerar QR Code'}</span>
+              <span>{generatingQr ? t('page.requesting') : qrUrl ? t('page.generating_qr') : t('page.generate_qr')}</span>
             </button>
             {qrError ? (
               <p className="text-xs text-error max-w-sm">{t(qrError)}</p>
@@ -4136,7 +4136,7 @@ export default function WhatsAppView() {
                     : listMenu.label)
                 if (textToCopy) {
                   await copyTextToClipboard(textToCopy)
-                  showToast('Copiado para a área de transferência')
+                  showToast(t('page.copied_clipboard'))
                 }
               }
             },
@@ -4189,7 +4189,7 @@ export default function WhatsAppView() {
                   writePendingShare(textToForward, 'whatsapp')
                   setPendingShareText(textToForward)
                   await copyTextToClipboard(textToForward)
-                  showToast('Pronto para encaminhar')
+                  showToast(t('page.ready_to_forward'))
                 }
               }
             },
@@ -4227,8 +4227,8 @@ export default function WhatsAppView() {
                 toggleStarJid(listMenu.id)
                 showToast(
                   starredJids.includes(listMenu.id)
-                    ? 'Removido dos favoritos'
-                    : 'Adicionado aos favoritos'
+                    ? t('page.favorite_removed')
+                    : t('page.favorite_added')
                 )
               }
             },
@@ -4271,8 +4271,8 @@ export default function WhatsAppView() {
                 toggleMonitoring(listMenu.id)
                 showToast(
                   resolveMonitoring(listMenu.id)
-                    ? 'Ignorando notificações'
-                    : 'Monitorando conversa'
+                    ? t('page.monitoring_stopped')
+                    : t('page.monitoring_started')
                 )
               }
             },
@@ -4288,7 +4288,7 @@ export default function WhatsAppView() {
               ),
               onClick: () => {
                 handleDeleteConversation(listMenu.id)
-                showToast('Conversa apagada')
+                showToast(t('page.conversation_deleted'))
               }
             }
           ]}

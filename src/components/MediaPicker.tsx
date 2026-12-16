@@ -129,6 +129,11 @@ export default function MediaPicker({
   loadingStickers = false
 }: MediaPickerProps) {
   const { t } = useI18n()
+  const categoryLabel = (id: string, fallback: string): string => {
+    const key = 'media.category_' + id
+    const value = t(key)
+    return value === key ? fallback : value
+  }
   const [activeTab, setActiveTab] = useState<'emoji' | 'gif' | 'sticker'>('emoji')
   const [emojiSearch, setEmojiSearch] = useState('')
   const [activeEmojiCategory, setActiveEmojiCategory] = useState<string>('smileys')
@@ -318,7 +323,7 @@ export default function MediaPicker({
                 className={`p-1.5 rounded-lg hover:bg-card transition-all cursor-pointer ${
                   activeEmojiCategory === cat.id ? 'text-accent border-b-2 border-accent' : 'text-text-muted hover:text-text'
                 }`}
-                title={cat.name}
+                title={categoryLabel(cat.id, cat.name)}
               >
                 {renderCategoryIcon(cat.id, cat.icon)}
               </button>
@@ -437,7 +442,7 @@ export default function MediaPicker({
                     : 'text-text-muted hover:text-text'
                 }`}
               >
-                {t('media.all_stickers', { count: stickers.length })} //{stickers.length})
+                {t('media.all_stickers', { count: stickers.length })}
               </button>
               <button
                 type="button"
@@ -494,11 +499,11 @@ export default function MediaPicker({
             {filteredEmojis ? (
               <div>
                 <p className="text-[11px] font-semibold text-text-muted mb-2">
-                  {t('media.search_results', { count: filteredEmojis.length })} // ({filteredEmojis.length})
+                  {t('media.search_results', { count: filteredEmojis.length })}
                 </p>
                 {filteredEmojis.length === 0 ? (
                   <p className="text-xs text-text-muted/70 py-6 text-center">
-                    {t('media.no_emoji', { query: emojiSearch })} // "{emojiSearch}"
+                    {t('media.no_emoji', { query: emojiSearch })}
                   </p>
                 ) : (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(8, minmax(0, 1fr))', gap: '4px' }}>
@@ -531,7 +536,7 @@ export default function MediaPicker({
                   <div ref={(el) => { categoryRefs.current['recent'] = el }}>
                     <p className="text-[11px] font-semibold text-text-muted mb-1.5 flex items-center gap-1">
                       <ClockIcon className="w-3 h-3 text-text-muted" />
-                      Recentes
+                      {t('media.recents')}
                     </p>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(8, minmax(0, 1fr))', gap: '4px' }} className="mb-3">
                       {recentEmojis.map((emoji, idx) => (
@@ -563,7 +568,7 @@ export default function MediaPicker({
                     ref={(el) => { categoryRefs.current[cat.id] = el }}
                   >
                     <p className="text-[11px] font-semibold text-text-muted mb-1.5">
-                      {cat.name}
+                      {categoryLabel(cat.id, cat.name)}
                     </p>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(8, minmax(0, 1fr))', gap: '4px' }} className="mb-3">
                       {cat.emojis.map((item, idx) => (

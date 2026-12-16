@@ -1,3 +1,4 @@
+import { useI18n } from '../hooks/useI18n'
 import { isLightAppTheme } from '../utils/chatBubble'
 import {
   resolveQuoteSenderName,
@@ -42,6 +43,7 @@ export function QuotedMessage({
   onOpenQuote,
   getImageUrl
 }: QuotedMessageProps) {
+  const { t } = useI18n()
   const { name: quoteName, isFromMe } = resolveQuoteSenderName(quoted, {
     youLabel,
     contactName,
@@ -69,16 +71,16 @@ export function QuotedMessage({
     quoted.text ||
     quoted.documentName ||
     (quoted.gif || quoted.isGif
-      ? '🎞️ GIF'
+      ? t('media.gif')
       : quoted.image
-        ? '📷 Foto'
+        ? t('media.photo')
         : quoted.video
-          ? '🎥 Vídeo'
+          ? t('media.video')
           : quoted.audio
-            ? '🎙️ Áudio'
+            ? t('media.audio')
             : quoted.sticker
-              ? '🏷️ Figurinha'
-              : 'Mensagem')
+              ? t('media.sticker')
+              : t('media.message'))
 
   const previewImgUrl =
     typeof quoted.image === 'string' &&

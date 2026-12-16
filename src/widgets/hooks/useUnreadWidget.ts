@@ -8,6 +8,7 @@ import {
   type WidgetHistoryMessage
 } from '../services/widgetApi'
 import { mergeHistoryWithServer } from '../../utils/historySync'
+import { translateWidget } from '../unreadCustomization'
 import { useWidgetLiveMessages } from './useWidgetLiveMessages'
 import { useWidgetLiveSignal } from './useWidgetLiveSignal'
 import {
@@ -73,10 +74,11 @@ export function useUnreadWidget(limit = 3): UnreadWidgetState {
         })
       } catch (err) {
         if (cancelled) return
+        console.error('[whatsapp/unread-widget] load failed:', err)
         setState((prev) => ({
           ...prev,
           loading: false,
-          error: err instanceof Error ? err.message : 'Load failed.'
+          error: translateWidget('widget.loadFailed')
         }))
       }
     }
