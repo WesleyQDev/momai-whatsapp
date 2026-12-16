@@ -10,6 +10,12 @@ import { StarIcon as OutlineStarIcon } from '@heroicons/react/24/outline'
 import { EMOJI_CATEGORIES, EmojiItem, isFlagEmoji, getEmojiTwemojiUrl } from '../data/emojis'
 import { useI18n } from '../hooks/useI18n'
 import { fetchTrendingGifs, searchGifs, GifItem } from '../services/tenorService'
+import { isSafeGifUrl, isSafeMediaUrl, isSafeTwemojiUrl } from '../utils/mediaUrl'
+
+const safeTwemojiUrl = (emoji: string): string => {
+  const url = getEmojiTwemojiUrl(emoji)
+  return isSafeTwemojiUrl(url) ? url : ''
+}
 
 interface MediaPickerProps {
   height?: number
@@ -190,6 +196,8 @@ export default function MediaPicker({
           setGifs(results)
           if (results.length > 0) writeGifCache(cacheKey, results)
         }
+      } catch {
+        if (!cancelled) setGifs([])
       } finally {
         if (!cancelled) setLoadingGifs(false)
       }
@@ -512,7 +520,7 @@ export default function MediaPicker({
                       >
                         {isFlagEmoji(item.emoji) ? (
                           <img
-                            src={getEmojiTwemojiUrl(item.emoji)}
+                            src={safeTwemojiUrl(item.emoji)}
                             alt={item.name}
                             className="w-5 h-5 object-contain pointer-events-none"
                             loading="lazy"
@@ -543,7 +551,7 @@ export default function MediaPicker({
                         >
                           {isFlagEmoji(emoji) ? (
                             <img
-                              src={getEmojiTwemojiUrl(emoji)}
+                              src={safeTwemojiUrl(emoji)}
                               alt="flag"
                               className="w-5 h-5 object-contain pointer-events-none"
                               loading="lazy"
@@ -576,7 +584,7 @@ export default function MediaPicker({
                         >
                           {isFlagEmoji(item.emoji) ? (
                             <img
-                              src={getEmojiTwemojiUrl(item.emoji)}
+                              src={safeTwemojiUrl(item.emoji)}
                               alt={item.name}
                               className="w-5 h-5 object-contain pointer-events-none"
                               loading="lazy"
@@ -615,12 +623,24 @@ export default function MediaPicker({
                   width: '100%'
                 }}
               >
-                {gifs.map((gif) => (
+                {gifs.map((gif) => {
+                  const previewUrl = isSafeGifUrl(gif.previewUrl)
+                    ? gif.previewUrl
+                    : isSafeGifUrl(gif.url)
+                      ? gif.url
+                      : ''
+                  const sendUrl = isSafeGifUrl(gif.mp4Url || '')
+                    ? (gif.mp4Url as string)
+                    : isSafeGifUrl(gif.url)
+                      ? gif.url
+                      : ''
+                  if (!previewUrl || !sendUrl) return null
+                  return (
                   <button
                     key={gif.id}
                     type="button"
                     onClick={() => {
-                      onSelectGif(gif.mp4Url || gif.url, gif.previewUrl || gif.url)
+                      onSelectGif(sendUrl, previewUrl)
                       onClose()
                     }}
                     style={{
@@ -637,7 +657,7 @@ export default function MediaPicker({
                     title={gif.title}
                   >
                     <img
-                      src={gif.previewUrl}
+                      src={previewUrl}
                       alt={gif.title}
                       style={{
                         width: '100%',
@@ -649,7 +669,8 @@ export default function MediaPicker({
                       loading="lazy"
                     />
                   </button>
-                ))}
+                  )
+                })}
               </div>
             )}
             {gifs.some((gif) => gif.source === 'giphy') && (
@@ -699,6 +720,8 @@ export default function MediaPicker({
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: '6px' }}>
                 {displayedStickers.map((filename) => {
                   const isFav = favoriteStickers.includes(filename)
+                  const stickerSrc = getStickerUrl(filename)
+                  const safeStickerSrc = isSafeMediaUrl(stickerSrc) ? stickerSrc : ''
                   return (
                     <div
                       key={filename}
@@ -707,7 +730,7 @@ export default function MediaPicker({
                       title={t('media.send_sticker')}
                     >
                       <img
-                        src={getStickerUrl(filename)}
+                        src={safeStickerSrc}
                         alt="Sticker"
                         className="w-10 h-10 object-contain drop-shadow-sm pointer-events-none group-hover:scale-110 transition-transform"
                         loading="lazy"

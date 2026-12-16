@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import sdk from 'momai:sdk'
 import { isSameChat } from '../utils/chatJid'
+import { EXTENSION_ID } from '../services/api'
 
 const STORAGE_KEY = 'momai_whatsapp_unread_jids'
-const EXTENSION_ID = 'momai-whatsapp'
 
 function loadStored(): string[] {
   try {

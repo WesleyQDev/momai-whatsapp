@@ -7,6 +7,8 @@ const sdkMocks = vi.hoisted(() => ({
   apiPost: vi.fn()
 }))
 
+const API_BASE = 'http://127.0.0.1:8050'
+
 vi.mock('momai:sdk', () => ({
   default: {
     api: { post: (...args: unknown[]) => sdkMocks.apiPost(...args) }
@@ -40,6 +42,13 @@ function qrImg(): HTMLImageElement | null {
 beforeEach(() => {
   ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   __resetExtensionEvents()
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: {
+      getApiBaseUrl: () => API_BASE,
+      getSessionToken: () => 'test-session-token'
+    }
+  })
   // Default: the worker has no QR yet. Ready/expired cards never auto-request,
   // so this only shapes the pending-card flows.
   sdkMocks.apiPost.mockReset().mockResolvedValue({ ok: true, data: { pending: true } })
@@ -88,7 +97,7 @@ describe('ConnectionQrCard', () => {
     await flush()
 
     expect(sdkMocks.apiPost).toHaveBeenCalledTimes(1)
-    expect(sdkMocks.apiPost).toHaveBeenCalledWith('/extensions/whatsapp/command', {
+    expect(sdkMocks.apiPost).toHaveBeenCalledWith('/extensions/momai-whatsapp/command', {
       toolName: 'request_qr',
       args: { force: false }
     })
@@ -141,7 +150,7 @@ describe('ConnectionQrCard', () => {
     })
     await flush()
 
-    expect(sdkMocks.apiPost).toHaveBeenCalledWith('/extensions/whatsapp/command', {
+    expect(sdkMocks.apiPost).toHaveBeenCalledWith('/extensions/momai-whatsapp/command', {
       toolName: 'request_qr',
       args: { force: false }
     })

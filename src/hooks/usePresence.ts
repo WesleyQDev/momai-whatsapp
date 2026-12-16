@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { api } from '../services/api'
+import { api, COMMAND_PATH } from '../services/api'
 import { useExtensionEvents } from './useExtensionEvents'
 
 /** Presence fields exposed by the worker after the privacy rules are applied. */
@@ -57,7 +57,7 @@ export function usePresence(jids: string[]): UsePresenceResult {
     const list = jidsKey ? jidsKey.split(',') : []
     if (list.length === 0) return
     try {
-      const { data } = await api.post('/extensions/whatsapp/command', {
+      const { data } = await api.post(COMMAND_PATH, {
         toolName: 'get_presence',
         args: { jids: list }
       })
@@ -171,7 +171,7 @@ export function useGroupPresence(groupJid: string | null): UseGroupPresenceResul
       return
     }
     try {
-      const { data } = await api.post('/extensions/whatsapp/command', {
+      const { data } = await api.post(COMMAND_PATH, {
         toolName: 'get_group_presence',
         args: { jid }
       })

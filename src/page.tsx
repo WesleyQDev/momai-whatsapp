@@ -6,7 +6,7 @@ import ContactAvatar from './components/ContactAvatar'
 import ConversationListItem, { RenameInput } from './components/ConversationListItem'
 import ConnectionQrCard from './components/ConnectionQrCard'
 import MonitoringDropdown from './components/MonitoringDropdown'
-import { api } from './services/api'
+import { api, COMMAND_PATH, EXTENSION_ID } from './services/api'
 import { CONNECTION_QR_CARD_TYPE } from './services/connectionQr'
 import { fetchQrOutcome } from './services/qrRequest'
 import { resolveSocketTransition, resolveStatsTransition } from './services/disconnectTransition'
@@ -39,24 +39,18 @@ import {
 } from './utils/recentConversations'
 import type { QuotedMessageInfo } from './utils/quoteDisplay'
 import { copyTextToClipboard } from './utils/clipboard'
-import { getApiBaseUrl } from './utils/apiBase'
+import { tryGetApiBaseUrl } from './utils/apiBase'
+import { isSafeMediaUrl } from './utils/mediaUrl'
 
-const isDirectMediaUrl = (url: unknown): boolean => {
-  if (typeof url !== 'string' || !url) return false
-  return (
-    url.startsWith('data:') ||
-    url.startsWith('blob:') ||
-    url.startsWith('http://') ||
-    url.startsWith('https://') ||
-    url.startsWith('file://')
-  )
-}
+const isDirectMediaUrl = (url: unknown): boolean => isSafeMediaUrl(url)
 
 const getStickerUrl = (filename: unknown): string => {
   if (typeof filename !== 'string' || !filename || filename === 'true') return ''
   if (isDirectMediaUrl(filename)) return filename
-  const base = getApiBaseUrl()
-  return `${base}${sdk.media.url('momai-whatsapp', `stickers/${encodeURIComponent(filename)}`)}`
+  if (filename.includes('/') || filename.includes('\\') || filename.includes(':')) return ''
+  const base = tryGetApiBaseUrl()
+  if (!base) return ''
+  return `${base}${sdk.media.url(EXTENSION_ID, `stickers/${encodeURIComponent(filename)}`)}`
 }
 
 function isProfilePicUrlExpired(url: string | null | undefined): boolean {
@@ -705,7 +699,7 @@ function AutomationsModal({ open, onClose }: { open: boolean; onClose: () => voi
     setLoading(true)
     Promise.all([
       api.get('/extensions'),
-      api.post('/extensions/whatsapp/command', { toolName: 'get_actions' })
+      api.post(COMMAND_PATH, { toolName: 'get_actions' })
     ])
       .then(([cat, act]) => {
         const installed = (cat.data || []).filter(
@@ -766,7 +760,7 @@ function AutomationsModal({ open, onClose }: { open: boolean; onClose: () => voi
     setActions(next)
     setSaveState('saving')
     api
-      .post('/extensions/whatsapp/command', { toolName: 'set_actions', args: { actions: next } })
+      .post(COMMAND_PATH, { toolName: 'set_actions', args: { actions: next } })
       .then(() => setSaveState('saved'))
       .catch(() => setSaveState('error'))
   }
@@ -1551,7 +1545,7 @@ export default function WhatsAppView() {
       }
       const isConvoGroup = convoJid.endsWith('@g.us')
       try {
-        await api.post('/extensions/whatsapp/command', {
+        await api.post(COMMAND_PATH, {
           toolName: 'delete_message',
           args: { jid: convoJid }
         })
@@ -1678,7 +1672,7 @@ export default function WhatsAppView() {
     preview?: string
   } | null>(null)
 
-  // Text shared from another extension (e.g. a Bible verse). Selecting any
+  // Text shared from another extension. Selecting any
   // contact or conversation consumes it once into the composer draft.
   const [pendingShareText, setPendingShareText] = useState<string | null>(
     () => readPendingShare()?.text ?? null
@@ -1720,7 +1714,7 @@ export default function WhatsAppView() {
   // Load notifications state
   useEffect(() => {
     api
-      .post('/extensions/whatsapp/command', { toolName: 'get_settings' })
+      .post(COMMAND_PATH, { toolName: 'get_settings' })
       .then((res: any) => {
         const data = res.data
         if (data?.settings?.notificationsDisabled !== undefined) {
@@ -1737,7 +1731,7 @@ export default function WhatsAppView() {
     const newState = !notificationsDisabled
     setNotificationsDisabled(newState)
     try {
-      await api.post('/extensions/whatsapp/command', {
+      await api.post(COMMAND_PATH, {
         toolName: 'update_settings',
         args: { notificationsDisabled: newState }
       })
@@ -1750,7 +1744,7 @@ export default function WhatsAppView() {
     const previous = statusNotificationsDisabled
     setStatusNotificationsDisabled(disabled)
     try {
-      await api.post('/extensions/whatsapp/command', {
+      await api.post(COMMAND_PATH, {
         toolName: 'update_settings',
         args: { statusNotificationsDisabled: disabled }
       })
@@ -1847,7 +1841,7 @@ export default function WhatsAppView() {
 
   const loadPresencePolicy = useCallback(async () => {
     try {
-      const { data } = await api.post('/extensions/whatsapp/command', {
+      const { data } = await api.post(COMMAND_PATH, {
         toolName: 'get_presence_privacy',
         args: {}
       })
@@ -1868,7 +1862,7 @@ export default function WhatsAppView() {
           .split(',')
           .map((item) => item.trim())
           .filter(Boolean)
-        const { data } = await api.post('/extensions/whatsapp/command', {
+        const { data } = await api.post(COMMAND_PATH, {
           toolName: 'set_presence_privacy',
           args: {
             feature,
@@ -1980,6 +1974,8 @@ export default function WhatsAppView() {
 
   const beginPairing = useCallback(() => {
     clearDisconnectGraceTimer()
+    clearPendingShare()
+    setPendingShareText(null)
     pendingQrRef.current = null
     setShowQrFallback(true)
     setPairingActive(true)
@@ -2039,7 +2035,7 @@ export default function WhatsAppView() {
     for (let i = 0; i < toFetch.length; i += 25) {
       const batch = toFetch.slice(i, i + 25)
       try {
-        const { data } = await api.post('/extensions/whatsapp/command', {
+        const { data } = await api.post(COMMAND_PATH, {
           toolName: 'get_avatars',
           args: { jids: batch, force: opts?.force === true }
         })
@@ -2057,7 +2053,7 @@ export default function WhatsAppView() {
 
   const loadStats = useCallback(async () => {
     try {
-      const { data } = await api.post('/extensions/whatsapp/command', {
+      const { data } = await api.post(COMMAND_PATH, {
         toolName: 'get_stats',
         args: {}
       })
@@ -2169,7 +2165,7 @@ export default function WhatsAppView() {
   const loadHistory = useCallback(async () => {
     if (explicitDisconnectRef.current) return
     try {
-      const { data } = await api.post('/extensions/whatsapp/command', {
+      const { data } = await api.post(COMMAND_PATH, {
         toolName: 'get_history',
         args: {}
       })
@@ -2217,7 +2213,7 @@ export default function WhatsAppView() {
     async (page: number, search: string) => {
       setContactsLoading(true)
       try {
-        const { data } = await api.post('/extensions/whatsapp/command', {
+        const { data } = await api.post(COMMAND_PATH, {
           toolName: 'get_wa_contacts',
           args: {
             page,
@@ -2249,7 +2245,7 @@ export default function WhatsAppView() {
     async (page: number, search: string) => {
       setGroupsLoading(true)
       try {
-        const { data } = await api.post('/extensions/whatsapp/command', {
+        const { data } = await api.post(COMMAND_PATH, {
           toolName: 'get_wa_groups',
           args: {
             page,
@@ -2367,7 +2363,7 @@ export default function WhatsAppView() {
     if (syncing) return
     setSyncing(true)
     try {
-      const { data } = await api.post('/extensions/whatsapp/command', {
+      const { data } = await api.post(COMMAND_PATH, {
         toolName: 'sync_contacts',
         args: {}
       })
@@ -2388,7 +2384,7 @@ export default function WhatsAppView() {
 
   const toggleMonitoring = async (contactId: string) => {
     try {
-      const { data } = await api.post('/extensions/whatsapp/command', {
+      const { data } = await api.post(COMMAND_PATH, {
         toolName: 'toggle_monitoring',
         args: { contact: contactId }
       })
@@ -2470,7 +2466,7 @@ export default function WhatsAppView() {
     )
 
     try {
-      await api.post('/extensions/whatsapp/command', {
+      await api.post(COMMAND_PATH, {
         toolName: 'set_contact_name',
         args: { contact: targetJidOrPhone, name: trimmed }
       })
@@ -2481,6 +2477,8 @@ export default function WhatsAppView() {
   const disconnect = useCallback(async () => {
     explicitDisconnectRef.current = true
     clearDisconnectGraceTimer()
+    clearPendingShare()
+    setPendingShareText(null)
     pendingQrRef.current = null
     setShowQrFallback(true)
     setConnectionStatus('disconnected')
@@ -2495,7 +2493,7 @@ export default function WhatsAppView() {
     setSyncedContacts(0)
     setQrUrl(null)
     try {
-      await api.post('/extensions/whatsapp/command', {
+      await api.post(COMMAND_PATH, {
         toolName: 'disconnect',
         args: {}
       })
@@ -2534,7 +2532,7 @@ export default function WhatsAppView() {
     if (!jid) return
     markRead(jid)
     void api
-      .post('/extensions/whatsapp/command', {
+      .post(COMMAND_PATH, {
         toolName: 'mark_conversation_read',
         args: { jid }
       })
@@ -2569,7 +2567,7 @@ export default function WhatsAppView() {
       null
 
     const overlayData = {
-      skillId: 'momai-whatsapp',
+      skillId: EXTENSION_ID,
       panel: 'dist/panel.js',
       panelType: 'whatsapp-panel',
       overlaySize: { width: 592, height: 472 },
@@ -2641,7 +2639,7 @@ export default function WhatsAppView() {
       }
 
       const overlayData = {
-        skillId: 'momai-whatsapp',
+        skillId: EXTENSION_ID,
         panel: 'dist/panel.js',
         panelType: 'whatsapp-panel',
         overlaySize: { width: 592, height: 472 },
@@ -2894,6 +2892,8 @@ export default function WhatsAppView() {
               startDisconnectGraceTimer()
             }
           } else if (status === 'disconnected') {
+            clearPendingShare()
+            setPendingShareText(null)
             const forced = resolveSocketTransition({
               explicitDisconnect: explicitDisconnectRef.current,
               eventStatus: 'disconnected'
@@ -3121,7 +3121,7 @@ export default function WhatsAppView() {
   // nao tem mais o contato como nao lido, limpa aqui tambem.
   const reconcileUnread = useCallback(async () => {
     try {
-      const res = await api.post('/extensions/whatsapp/command', {
+      const res = await api.post(COMMAND_PATH, {
         toolName: 'get_unread',
         args: {}
       })
@@ -4186,7 +4186,7 @@ export default function WhatsAppView() {
                     ? listMenu.preview
                     : listMenu.label
                 if (textToForward) {
-                  writePendingShare(textToForward, 'whatsapp')
+                  writePendingShare(textToForward, EXTENSION_ID)
                   setPendingShareText(textToForward)
                   await copyTextToClipboard(textToForward)
                   showToast('Pronto para encaminhar')

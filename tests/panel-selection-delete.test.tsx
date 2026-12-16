@@ -8,14 +8,42 @@ const sdkMocks = vi.hoisted(() => ({
   llmComplete: vi.fn()
 }))
 
-vi.mock('momai:sdk', () => ({
-  default: {
-    api: { post: (...args: unknown[]) => sdkMocks.apiPost(...args) },
-    llm: { complete: (...args: unknown[]) => sdkMocks.llmComplete(...args) },
-    i18n: { getLocale: () => 'pt-BR' },
-    media: { url: (_extensionId: string, file: string) => `/extensions/momai-whatsapp/${file}` }
+vi.mock('momai:sdk', async () => {
+  const React = await import('react')
+  const ContextMenu = (props: any) =>
+    React.createElement(
+      'div',
+      { role: 'menu' },
+      (Array.isArray(props.items) ? props.items : []).map((item: any, index: number) =>
+        item.divider
+          ? React.createElement('div', { key: `divider-${index}`, role: 'separator' })
+          : React.createElement(
+              'button',
+              {
+                key: item.id || index,
+                type: 'button',
+                role: 'menuitem',
+                disabled: item.disabled,
+                onClick: () => {
+                  item.onClick?.()
+                  props.onClose?.()
+                }
+              },
+              item.icon ?? null,
+              React.createElement('span', null, item.label || '')
+            )
+      )
+    )
+  return {
+    default: {
+      api: { post: (...args: unknown[]) => sdkMocks.apiPost(...args) },
+      llm: { complete: (...args: unknown[]) => sdkMocks.llmComplete(...args) },
+      i18n: { getLocale: () => 'pt-BR' },
+      media: { url: (_extensionId: string, file: string) => `/extensions/momai-whatsapp/${file}` },
+      ContextMenu
+    }
   }
-}))
+})
 
 import WhatsAppNotificationCard from '../src/panel'
 

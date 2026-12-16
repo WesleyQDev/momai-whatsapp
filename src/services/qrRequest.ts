@@ -1,3 +1,5 @@
+import { COMMAND_PATH } from './api'
+
 export type QrRequestOutcome =
   | { status: 'ready'; qr: string; expiresIn?: number }
   | { status: 'pending' }
@@ -69,7 +71,7 @@ export async function fetchQrOutcome(
   force: boolean
 ): Promise<QrRequestOutcome> {
   try {
-    const response = await post('/extensions/whatsapp/command', {
+    const response = await post(COMMAND_PATH, {
       toolName: 'request_qr',
       args: { force }
     })

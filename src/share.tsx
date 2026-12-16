@@ -11,19 +11,104 @@ import {
   CheckIcon
 } from '@heroicons/react/24/outline'
 import ContactAvatar from './components/ContactAvatar'
-import { getApiBaseUrl } from './utils/apiBase'
+import { api, COMMAND_PATH } from './services/api'
+
+export interface ShareFile {
+  name?: string
+  path?: string
+  dataUrl?: string
+  mimeType?: string
+}
 
 interface ShareProps {
   payload: {
     title?: string
     text?: string
     url?: string
-    files?: Array<{ name: string; path?: string; dataUrl?: string; mimeType?: string }>
+    files?: ShareFile[]
     [key: string]: any
   }
   onClose: () => void
   onBack: () => void
   onSuccess?: () => void
+}
+
+const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif'])
+const MIME_BY_EXTENSION: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  bmp: 'image/bmp',
+  avif: 'image/avif',
+  pdf: 'application/pdf',
+  txt: 'text/plain',
+  csv: 'text/csv',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+}
+
+function fileSource(file: ShareFile): string {
+  if (typeof file.dataUrl === 'string' && file.dataUrl.trim()) return file.dataUrl.trim()
+  if (typeof file.path === 'string' && file.path.trim()) return file.path.trim()
+  return ''
+}
+
+function inferFileMime(file: ShareFile, source: string): string {
+  const declared = typeof file.mimeType === 'string' ? file.mimeType.split(';')[0].trim().toLowerCase() : ''
+  if (declared) return declared
+  const dataMatch = /^data:([^;,]+)/i.exec(source)
+  const dataMime = dataMatch?.[1]?.trim().toLowerCase() || ''
+  if (dataMime && dataMime !== 'application/octet-stream') return dataMime
+  const name = typeof file.name === 'string' && file.name ? file.name : source
+  const ext = name.split(/[\\/]/).pop()?.split('.').pop()?.toLowerCase() || ''
+  if (MIME_BY_EXTENSION[ext]) return MIME_BY_EXTENSION[ext]
+  if (IMAGE_EXTENSIONS.has(ext)) return `image/${ext === 'jpg' ? 'jpeg' : ext}`
+  return dataMime || 'application/octet-stream'
+}
+
+export function hasShareableFiles(files: ShareFile[] | undefined): boolean {
+  return Array.isArray(files) && files.some((file) => file && fileSource(file) !== '')
+}
+
+/**
+ * Maps every shared file to the real send_message contract: images go to
+ * `images` and everything else to `documents` (with filename/mimetype).
+ */
+export function buildShareMessageArgs(
+  contact: string,
+  message: string,
+  files?: ShareFile[]
+): Record<string, any> {
+  const args: Record<string, any> = { contact, message }
+  const images: string[] = []
+  const documents: Array<{ dataUrl: string; fileName: string; mimetype: string }> = []
+
+  for (const file of Array.isArray(files) ? files : []) {
+    if (!file || typeof file !== 'object') continue
+    const source = fileSource(file)
+    if (!source) continue
+    const mimetype = inferFileMime(file, source)
+    if (mimetype.startsWith('image/')) {
+      images.push(source)
+    } else {
+      documents.push({
+        dataUrl: source,
+        fileName:
+          typeof file.name === 'string' && file.name.trim()
+            ? file.name.trim()
+            : `documento${mimetype === 'application/pdf' ? '.pdf' : ''}`,
+        mimetype
+      })
+    }
+  }
+
+  if (images.length > 0) args.images = images
+  if (documents.length > 0) args.documents = documents
+  return args
 }
 
 interface ContactItem {
@@ -75,34 +160,18 @@ export default function WhatsAppShareCard({
     void (async () => {
       setLoadingContacts(true)
       try {
-        const base = getApiBaseUrl()
-        if (!base) return
-
-        const token = (window as any)?.api?.getSessionToken?.() || ''
-        const [contactsRes, historyRes] = await Promise.all([
-          fetch(`${base}/extensions/momai-whatsapp/command`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Session-Token': token
-            },
-            body: JSON.stringify({ toolName: 'list_contacts', args: {} })
-          })
-            .then((r) => r.json())
-            .catch(() => null),
-          fetch(`${base}/extensions/momai-whatsapp/command`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Session-Token': token
-            },
-            body: JSON.stringify({ toolName: 'get_history', args: {} })
-          })
-            .then((r) => r.json())
-            .catch(() => null)
+        const [contactsEnvelope, historyEnvelope] = await Promise.all([
+          api.post(COMMAND_PATH, { toolName: 'list_contacts', args: {} }),
+          api.post(COMMAND_PATH, { toolName: 'get_history', args: {} })
         ])
+        const contactsRes = contactsEnvelope?.data ?? contactsEnvelope
+        const historyRes = historyEnvelope?.data ?? historyEnvelope
 
         if (cancelled) return
+        if (!contactsRes) {
+          setErrorMessage('Não foi possível carregar os contatos.')
+          return
+        }
 
         const isExcludedJid = (jid: string) => {
           if (!jid) return true
@@ -165,19 +234,13 @@ export default function WhatsAppShareCard({
           .slice(0, 20)
 
         if (missing.length > 0) {
-          fetch(`${base}/extensions/momai-whatsapp/command`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Session-Token': token
-            },
-            body: JSON.stringify({
+          void api
+            .post(COMMAND_PATH, {
               toolName: 'get_avatars',
               args: { jids: missing }
             })
-          })
-            .then((r) => r.json())
-            .then((avData) => {
+            .then((envelope: any) => envelope?.data ?? envelope)
+            .then((avData: any) => {
               if (cancelled || !avData?.avatars) return
               const map = avData.avatars
               setContacts((prev) =>
@@ -188,8 +251,10 @@ export default function WhatsAppShareCard({
             })
             .catch(() => {})
         }
-      } catch {
-        // Fallback or offline
+      } catch (err: any) {
+        if (!cancelled) {
+          setErrorMessage(err?.message || 'Não foi possível carregar os contatos.')
+        }
       } finally {
         if (!cancelled) setLoadingContacts(false)
       }
@@ -222,8 +287,14 @@ export default function WhatsAppShareCard({
       setErrorMessage('Informe ou selecione um contato ou grupo.')
       return
     }
-    if (!message.trim() && (!payload.files || payload.files.length === 0)) {
-      setErrorMessage('Digite uma mensagem para enviar.')
+    const files = Array.isArray(payload.files) ? payload.files : []
+    const hasFiles = hasShareableFiles(files)
+    if (!message.trim() && !hasFiles) {
+      setErrorMessage(
+        files.length > 0
+          ? 'Nenhum arquivo anexado pôde ser lido.'
+          : 'Digite uma mensagem para enviar.'
+      )
       return
     }
 
@@ -231,42 +302,22 @@ export default function WhatsAppShareCard({
     setErrorMessage(null)
 
     try {
-      const base = getApiBaseUrl()
-      if (!base) throw new Error('Servidor da extensão não encontrado.')
+      const args = buildShareMessageArgs(target, message.trim(), files)
 
-      const args: Record<string, any> = {
-        contact: target,
-        message: message.trim()
-      }
-
-      // If payload has image / dataUrl attachment
-      const firstFile = payload.files?.[0]
-      if (firstFile?.dataUrl) {
-        args.image = firstFile.dataUrl
-      } else if (firstFile?.path) {
-        args.image = firstFile.path
-      }
-
-      const res = await fetch(`${base}/extensions/momai-whatsapp/command`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
-        },
-        body: JSON.stringify({
-          toolName: 'send_message',
-          args
-        })
+      const envelope: any = await api.post(COMMAND_PATH, {
+        toolName: 'send_message',
+        args
       })
-
-      const resData = await res.json().catch(() => null)
-      if (res.ok && resData?.ok !== false) {
+      const resData = envelope?.data ?? envelope
+      if (envelope?.ok !== false && resData?.ok !== false) {
         setSentSuccess(true)
         setTimeout(() => {
           onSuccess?.()
         }, 1200)
       } else {
-        setErrorMessage(resData?.error || 'Não foi possível enviar a mensagem no WhatsApp.')
+        setErrorMessage(
+          resData?.error || envelope?.error || 'Não foi possível enviar a mensagem no WhatsApp.'
+        )
       }
     } catch (err: any) {
       setErrorMessage(err?.message || 'Erro ao comunicar com o WhatsApp.')
