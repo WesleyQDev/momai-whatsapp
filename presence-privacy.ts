@@ -12,6 +12,8 @@
 
 const PRIVACY_MODES = ['all', 'contacts', 'except', 'none']
 const MAX_EXCEPTIONS = 500
+// Cached last-seen values expire; presence is historical but not permanent.
+const PRESENCE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
 /**
  * @typedef {'all' | 'contacts' | 'except' | 'none'} PrivacyMode
@@ -95,18 +97,28 @@ function normalizeSubjectKey(value: unknown): string {
 /** Candidate keys of a subject, used to match per-contact overrides/exceptions. */
 function subjectKeys(subject: any): Set<string> {
   const keys = new Set<string>()
-  const jid = String(subject?.jid || '').trim().toLowerCase()
-  if (jid) {
-    keys.add(jid)
-    const local = jid.split('@')[0].split(':')[0]
+  const addValue = (value: unknown) => {
+    if (value === null || value === undefined) return
+    const raw = String(value).trim().toLowerCase()
+    if (!raw) return
+    keys.add(raw)
+    const local = raw.split('@')[0].split(':')[0]
     if (local) {
       keys.add(local)
       const digits = normalizePhone(local)
       if (digits) keys.add(digits)
     }
+    const fullDigits = normalizePhone(raw)
+    if (fullDigits) keys.add(fullDigits)
   }
-  const phone = normalizePhone(subject?.phone)
-  if (phone) keys.add(phone)
+  addValue(subject?.jid)
+  addValue(subject?.lid)
+  addValue(subject?.phoneJid)
+  addValue(subject?.standardJid)
+  addValue(subject?.phone)
+  for (const list of [subject?.jids, subject?.aliases, subject?.phones]) {
+    if (Array.isArray(list)) for (const value of list) addValue(value)
+  }
   return keys
 }
 
@@ -184,20 +196,19 @@ function ruleFromWhatsAppPrivacy(value: unknown): any {
  * address book — even when the server sent the presence. The local rules stay
  * fully configurable by the user.
  *
- * Unknown categories default to `all`: the WhatsApp server is the authority on
- * what a contact allows others to see, so the local rules are an extra filter
- * the user controls — never a way to invent extra hiding.
+ * Unknown categories and missing settings fail closed to `none`: before the
+ * account categories are known the extension must not expose online/last-seen.
  *
  * @param {Record<string, string>} settings result of `fetchPrivacySettings()`
  */
 function derivePolicyFromWhatsAppPrivacy(settings: any): any {
   const source = settings && typeof settings === 'object' ? settings : {}
-  const lastSeen = ruleFromWhatsAppPrivacy(source.last) || { mode: 'all', exceptions: [] }
+  const lastSeen = ruleFromWhatsAppPrivacy(source.last) || { mode: 'none', exceptions: [] }
   const onlineRaw = String(source.online ?? '').trim().toLowerCase()
   const online =
     onlineRaw === 'match_last_seen'
       ? { mode: 'all', exceptions: [] }
-      : ruleFromWhatsAppPrivacy(onlineRaw) || { mode: 'all', exceptions: [] }
+      : ruleFromWhatsAppPrivacy(onlineRaw) || { mode: 'none', exceptions: [] }
   return {
     online,
     lastSeen,
@@ -207,14 +218,13 @@ function derivePolicyFromWhatsAppPrivacy(settings: any): any {
 }
 
 /**
- * Policy used before the account categories are known and whenever the user
- * never customized anything: show what WhatsApp already allows (the server
- * enforces the contact's privacy), with no local extra filter.
+ * Fail-closed policy used before the account categories are known and whenever
+ * a sync fails: no presence field is exposed until visibility is known.
  */
 function createDefaultPolicy(): any {
   return {
-    online: { mode: 'all', exceptions: [] },
-    lastSeen: { mode: 'all', exceptions: [] },
+    online: { mode: 'none', exceptions: [] },
+    lastSeen: { mode: 'none', exceptions: [] },
     perContact: {},
     customized: false
   }
@@ -264,9 +274,36 @@ function isPresenceFresh(entry: any, now: number, ttlMs: number): boolean {
   return Boolean(updatedAt) && Number(now) - updatedAt <= Number(ttlMs)
 }
 
+/** True when a cached presence entry is recent enough to keep using. */
+function isPresenceCacheFresh(entry: any, now: number, ttlMs: number = PRESENCE_CACHE_TTL_MS): boolean {
+  return isPresenceFresh(entry, now, ttlMs)
+}
+
+/**
+ * Drops invalid/expired entries from a persisted presence cache map. The
+ * caller still re-gates lastSeen against the current privacy policy.
+ */
+function filterPresenceCache(raw: any, now: number, ttlMs: number = PRESENCE_CACHE_TTL_MS): Record<string, any> {
+  const out: Record<string, any> = {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
+  for (const [jid, entry] of Object.entries<any>(raw)) {
+    const key = String(jid || '').trim()
+    if (!key || !entry || typeof entry !== 'object') continue
+    const lastSeen = Number(entry.lastSeen)
+    if (!Number.isFinite(lastSeen) || lastSeen <= 0) continue
+    if (!isPresenceCacheFresh(entry, now, ttlMs)) continue
+    out[key] = {
+      lastSeen,
+      updatedAt: Number(entry.updatedAt) || now
+    }
+  }
+  return out
+}
+
 module.exports = {
   PRIVACY_MODES,
   MAX_EXCEPTIONS,
+  PRESENCE_CACHE_TTL_MS,
   isPrivacyMode,
   normalizePhone,
   normalizeSubjectKey,
@@ -282,5 +319,7 @@ module.exports = {
   shouldSubscribePresence,
   parsePresenceData,
   applyPresencePolicy,
-  isPresenceFresh
+  isPresenceFresh,
+  isPresenceCacheFresh,
+  filterPresenceCache
 }

@@ -488,7 +488,9 @@
   "sidebar": true,
   "permissions": [
     "network",
-    "filesystem:read"
+    "filesystem:read",
+    "filesystem:write",
+    "process"
   ],
   "sdkVersion": 1,
   "momai_compat": ">=1.23.0",

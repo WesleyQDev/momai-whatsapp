@@ -32,6 +32,7 @@ const items = [
   'background-worker.ts',
   'worker-utils.ts',
   'baileys-cred-migration.ts',
+  'session-files-auth.ts',
   'fs-permissions.ts',
   'secure-storage-bridge.ts',
   'icon.svg',

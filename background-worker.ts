@@ -148,7 +148,15 @@ const {
   shouldRepairSelfLid,
   buildSessionClearKeys,
   createDecryptFailureTracker,
-  createRepairBudget
+  createRepairBudget,
+  createBoundedMap: _createBoundedMap,
+  setBoundedTimestamp: _setBoundedTimestamp,
+  pruneTimestampRecord: _pruneTimestampRecord,
+  redactIdentifier: _redactIdentifier,
+  redactJidForLog: _redactJidForLog,
+  isDebugLoggingEnabled: _isDebugLoggingEnabled,
+  classifyMessagePrivacy: _classifyMessagePrivacy,
+  shouldPersistHistoryEntry: _shouldPersistHistoryEntry
 } = require('./worker-utils.ts')
 
 // Presence visibility rules (Todos / Meus contatos / Exceto... / Ninguém).
@@ -164,10 +172,222 @@ const {
   createDefaultPolicy: _createDefaultPresencePolicy,
   applyPresencePolicy: _applyPresencePolicy,
   isPresenceFresh: _isPresenceFresh,
+  isPresenceCacheFresh: _isPresenceCacheFresh,
+  filterPresenceCache: _filterPresenceCache,
+  subjectKeys: _presenceSubjectKeys,
+  PRESENCE_CACHE_TTL_MS: _PRESENCE_CACHE_TTL_MS,
   normalizeSubjectKey: _normalizePresenceSubjectKey
 } = require('./presence-privacy.ts')
 
+const {
+  createSessionFilesAuthState: _createSessionFilesAuthState,
+  readEncryptedSessionJson: _readEncryptedSessionJson,
+  writeEncryptedSessionJson: _writeEncryptedSessionJson,
+  clearSessionFilesPrefix: _clearSessionFilesPrefix
+} = require('./session-files-auth.ts')
+const {
+  encryptForStorage: _bridgeEncryptForStorage,
+  decryptFromStorage: _bridgeDecryptFromStorage
+} = require('./secure-storage-bridge.ts')
+const SESSION_AUTH_PREFIX = 'baileys-auth'
+const _sessionAuthBridge = {
+  encryptForStorage: _bridgeEncryptForStorage,
+  decryptFromStorage: _bridgeDecryptFromStorage
+}
+
 let safeStorageAvailable = true
+let _authMode: 'sessionFiles' | 'legacy' | null = null
+let _cachedAuthCreds: any = null
+
+/**
+ * Runs an encrypted secure-storage request only when the bridge can cipher.
+ * On failure the caller must fail closed (no plaintext fallback).
+ */
+function _isAuthCredsUsable(creds: any): boolean {
+  return Boolean(
+    creds &&
+      (creds.registered === true || Boolean(creds.me?.id)) &&
+      Number.isFinite(creds.registrationId) &&
+      creds.registrationId > 0
+  )
+}
+
+async function _probeSessionFiles(): Promise<string[] | null> {
+  try {
+    const files = await momai.sessionFiles.list(`${SESSION_AUTH_PREFIX}/`)
+    if (!Array.isArray(files)) throw new Error('sessionFiles.list returned a non-array')
+    return files
+  } catch (err: any) {
+    momai.log(
+      `[whatsapp] sessionFiles unavailable (${err?.code || err?.message || err}); using legacy encrypted auth dir`
+    )
+    return null
+  }
+}
+
+async function _migrateLegacyAuthDirToSessionFiles(authDir: string) {
+  const fsSync = require('fs')
+  if (!fsSync.existsSync(authDir)) return { migrated: 0, names: [] as string[] }
+  let BufferJSON: any = null
+  try {
+    BufferJSON = require('@whiskeysockets/baileys').BufferJSON
+  } catch {}
+  const names = fsSync
+    .readdirSync(authDir)
+    .filter((name: string) => name.endsWith('.json') && name !== 'creds.json.enc')
+  const migratedNames: string[] = []
+  for (const name of names) {
+    const fullPath = path.join(authDir, name)
+    try {
+      const stat = fsSync.statSync(fullPath)
+      if (!stat.isFile()) continue
+      const raw = fsSync.readFileSync(fullPath, 'utf-8')
+      const parsed = BufferJSON ? JSON.parse(raw, BufferJSON.reviver) : JSON.parse(raw)
+      await _writeEncryptedSessionJson(
+        momai.sessionFiles,
+        _sessionAuthBridge,
+        SESSION_AUTH_PREFIX,
+        name,
+        parsed,
+        BufferJSON || undefined
+      )
+      migratedNames.push(name)
+    } catch (err: any) {
+      momai.log(
+        `[whatsapp] ERROR: failed to migrate legacy auth file ${name}: ${err?.message || err}`
+      )
+      throw err
+    }
+  }
+  if (migratedNames.includes('creds.json')) {
+    // Verify the encrypted copy is readable before removing any plain file.
+    const verified = await _readEncryptedSessionJson(
+      momai.sessionFiles,
+      _sessionAuthBridge,
+      SESSION_AUTH_PREFIX,
+      'creds.json',
+      BufferJSON || undefined
+    )
+    if (!verified.exists || !verified.value) {
+      throw new Error('Migrated creds.json could not be read back from sessionFiles')
+    }
+  }
+  return { migrated: migratedNames.length, names: migratedNames }
+}
+
+function _cleanupLegacyAuthDir(authDir: string, migratedNames: string[]) {
+  const fsSync = require('fs')
+  const removable = new Set(migratedNames)
+  // Encrypted legacy backups are superseded by encrypted sessionFiles records.
+  removable.add('creds.json.enc')
+  removable.add('auth-vault.enc')
+  for (const name of removable) {
+    try {
+      const fullPath = path.join(authDir, name)
+      if (fsSync.existsSync(fullPath)) fsSync.unlinkSync(fullPath)
+    } catch {}
+  }
+}
+
+async function _initAuthStorage() {
+  const authDir = path.join(momai.storage.storageDir, 'baileys-auth')
+  const files = await _probeSessionFiles()
+  if (files) {
+    _authMode = 'sessionFiles'
+    let sessionFiles = files
+    const hasCreds = sessionFiles.includes(`${SESSION_AUTH_PREFIX}/creds.json.enc`)
+    if (!hasCreds) {
+      // One-time migration from the legacy local auth directory (including a
+      // restored vault) to encrypted sessionFiles records.
+      await restoreAuthVault(authDir)
+      try {
+        const fsSync = require('fs')
+        if (
+          !fsSync.existsSync(path.join(authDir, 'creds.json')) &&
+          fsSync.existsSync(path.join(authDir, 'creds.json.enc'))
+        ) {
+          await decryptCredsForBaileys(authDir)
+        }
+      } catch {}
+      try {
+        const migrated = await _migrateLegacyAuthDirToSessionFiles(authDir)
+        if (migrated.migrated > 0) {
+          momai.log(
+            `[whatsapp] migrated ${migrated.migrated} legacy auth file(s) to encrypted sessionFiles`
+          )
+          _cleanupLegacyAuthDir(authDir, migrated.names)
+          sessionFiles = await momai.sessionFiles.list(`${SESSION_AUTH_PREFIX}/`)
+        }
+      } catch (err: any) {
+        momai.log(
+          `[whatsapp] ERROR: auth migration to sessionFiles failed: ${err?.message || err}`
+        )
+      }
+    }
+    if (sessionFiles.includes(`${SESSION_AUTH_PREFIX}/creds.json.enc`)) {
+      // Remove any stale legacy plain files once encrypted records exist.
+      try {
+        const fsSync = require('fs')
+        if (fsSync.existsSync(authDir)) {
+          for (const name of fsSync.readdirSync(authDir)) {
+            if (name === 'worker.lock') continue
+            try {
+              fsSync.unlinkSync(path.join(authDir, name))
+            } catch { }
+          }
+        }
+      } catch { }
+      try {
+        const loaded = await _readEncryptedSessionJson(
+          momai.sessionFiles,
+          _sessionAuthBridge,
+          SESSION_AUTH_PREFIX,
+          'creds.json'
+        )
+        _cachedAuthCreds = loaded.exists ? loaded.value : null
+      } catch (err: any) {
+        _cachedAuthCreds = null
+        momai.log(
+          `[whatsapp] ERROR: failed to decrypt credentials from sessionFiles: ${err?.message || err}`
+        )
+      }
+    } else {
+      _cachedAuthCreds = null
+    }
+    return
+  }
+  _authMode = 'legacy'
+  await restoreAuthVault(authDir)
+}
+
+async function _clearAuthStorage(authDir: string) {
+  if (_authMode === 'sessionFiles') {
+    try {
+      const removed = await _clearSessionFilesPrefix(momai.sessionFiles, SESSION_AUTH_PREFIX)
+      if (removed > 0) momai.log(`[whatsapp] removed ${removed} encrypted auth file(s) from sessionFiles`)
+    } catch (err: any) {
+      momai.log(`[whatsapp] ERROR: failed to clear encrypted sessionFiles auth: ${err?.message || err}`)
+    }
+    _cachedAuthCreds = null
+  }
+  try {
+    const fsSync = require('fs')
+    if (fsSync.existsSync(authDir)) fsSync.rmSync(authDir, { recursive: true, force: true })
+  } catch (err: any) {
+    momai.log(`[whatsapp] Auth storage wipe failed: ${err?.message || err}`)
+  }
+}
+
+async function _readActiveAuthCreds(): Promise<any | null> {
+  if (_authMode === 'sessionFiles') return _cachedAuthCreds
+  try {
+    const credsPath = path.join(momai.storage.storageDir, 'baileys-auth', 'creds.json')
+    const content = await fs.readFile(credsPath, 'utf-8')
+    return JSON.parse(content)
+  } catch {
+    return null
+  }
+}
 
 // Wrappers that track whether safeStorage is available. If encryption ever fails,
 // we skip it entirely to avoid losing the session on every startup.
@@ -214,11 +434,18 @@ async function reEncryptCredsAfterBaileys(baseAuth) {
 // Auth vault (item 1): all auth files encrypted at rest on clean shutdown and
 // restored on startup. Wrappers keep the safeStorage availability flag honest.
 async function vaultAuthDir(baseAuth, opts = {}) {
-  if (!safeStorageAvailable) return false
+  if (!safeStorageAvailable) {
+    momai.log('[whatsapp] ERROR: auth vault unavailable (safeStorage disabled); plain credentials were not vaulted')
+    return false
+  }
   try {
-    return await _vaultAuthDir(baseAuth, opts)
+    const result = await _vaultAuthDir(baseAuth, opts)
+    if (!result) {
+      momai.log('[whatsapp] ERROR: auth vault failed (encryption unavailable); session files were not vaulted')
+    }
+    return result
   } catch (err: any) {
-    momai.log(`[whatsapp] vaultAuthDir failed: ${err?.message || err}`)
+    momai.log(`[whatsapp] ERROR: vaultAuthDir failed: ${err?.message || err}`)
     return false
   }
 }
@@ -232,7 +459,7 @@ async function restoreAuthVault(baseAuth) {
     if (result && result.failed) safeStorageAvailable = false
     return result || { restored: 0, encryptedPresent: false, failed: false }
   } catch (err: any) {
-    momai.log(`[whatsapp] restoreAuthVault failed: ${err?.message || err}`)
+    momai.log(`[whatsapp] ERROR: restoreAuthVault failed: ${err?.message || err}`)
     return { restored: 0, encryptedPresent: false, failed: true }
   }
 }
@@ -285,11 +512,52 @@ const ACTIONS_KEY = 'actions'
 const DEFAULT_CONTACT_KEY = 'default_contact'
 const DELETED_CONVERSATIONS_KEY = 'deleted_conversations'
 const DELETED_CONVERSATION_NAMES_KEY = 'deleted_conversation_names'
+const DELETED_TOMBSTONE_RETENTION_SEC = 90 * 24 * 60 * 60
 let deletedConversations: Record<string, number> = {}
 // Tombstones por NOME normalizado (ex: "piriguetes", "paisao", "paiso"):
 // cobrem divergência de formato de JID (@lid vs @s.whatsapp.net) entre o
 // momento do delete e o reload. Mapa nome -> deletedAt (segundos).
 let deletedConversationNames: Record<string, number> = {}
+const _msgTombstoneIndex = new Map<string, number>()
+const _chatTombstoneIndex = new Map<string, number>()
+
+function _rebuildTombstoneIndexes() {
+  _msgTombstoneIndex.clear()
+  _chatTombstoneIndex.clear()
+  for (const [key, rawTs] of Object.entries(deletedConversations || {})) {
+    const ts = Number(rawTs) || 0
+    if (!ts) continue
+    if (key.startsWith('msg_')) _msgTombstoneIndex.set(key.slice('msg_'.length), ts)
+    else _chatTombstoneIndex.set(key, ts)
+  }
+}
+
+function _pruneAllTombstones(nowSec = Math.floor(Date.now() / 1000)) {
+  const removedConversations = _pruneTimestampRecord(
+    deletedConversations,
+    nowSec,
+    DELETED_TOMBSTONE_RETENTION_SEC
+  )
+  const removedNames = _pruneTimestampRecord(
+    deletedConversationNames,
+    nowSec,
+    DELETED_TOMBSTONE_RETENTION_SEC
+  )
+  if (removedConversations > 0) _rebuildTombstoneIndexes()
+  return removedConversations + removedNames
+}
+
+async function _persistDeletedConversations() {
+  _pruneAllTombstones()
+  if (!_currentPhone) return false
+  try {
+    await momai.storage.set(_getDeletedConversationsKey(), deletedConversations)
+    return true
+  } catch (err: any) {
+    momai.log(`persistDeletedConversations: ${err?.code || ''} ${err?.message || err}`)
+    return false
+  }
+}
 function _normalizeConversationName(str) {
   return String(str || '')
     .normalize('NFD')
@@ -302,27 +570,44 @@ function _getDeletedConversationNamesKey() {
   return _currentPhone ? `${DELETED_CONVERSATION_NAMES_KEY}-${_currentPhone}` : DELETED_CONVERSATION_NAMES_KEY
 }
 async function loadDeletedConversationNames() {
+  // Fail closed: unscoped tombstones are never read without an account phone.
+  if (!_currentPhone) return
   try {
-    const keys = [
-      ...new Set([_currentPhone ? _getDeletedConversationNamesKey() : null, DELETED_CONVERSATION_NAMES_KEY].filter(Boolean))
-    ]
-    for (const key of keys) {
+    const scopedKey = _getDeletedConversationNamesKey()
+    let legacyFound = false
+    const readInto = async (key: string) => {
+      const saved = await momai.storage.get(key)
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+        for (const [name, ts] of Object.entries(saved)) {
+          const norm = _normalizeConversationName(name)
+          if (!norm) continue
+          const prev = deletedConversationNames[norm] || 0
+          const cur = Number(ts) || 0
+          if (cur > prev) deletedConversationNames[norm] = cur
+        }
+      }
+    }
+    try {
+      await readInto(scopedKey)
+    } catch { }
+    try {
+      await readInto(DELETED_CONVERSATION_NAMES_KEY)
+      legacyFound = true
+    } catch { }
+    _pruneAllTombstones()
+    if (legacyFound) {
+      await saveDeletedConversationNames()
       try {
-        const saved = await momai.storage.get(key)
-        if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
-          for (const [name, ts] of Object.entries(saved)) {
-            const norm = _normalizeConversationName(name)
-            if (!norm) continue
-            const prev = deletedConversationNames[norm] || 0
-            const cur = Number(ts) || 0
-            if (cur > prev) deletedConversationNames[norm] = cur
-          }
+        if (typeof momai.storage.delete === 'function') {
+          await momai.storage.delete(DELETED_CONVERSATION_NAMES_KEY)
         }
       } catch { }
     }
   } catch { }
 }
 async function saveDeletedConversationNames() {
+  if (!_currentPhone) return
+  _pruneAllTombstones()
   try {
     await momai.storage.set(_getDeletedConversationNamesKey(), deletedConversationNames)
   } catch (e) {
@@ -342,17 +627,24 @@ function isNameDeleted(names, timestampSec = 0) {
   return false
 }
 
-// Self-contained momai bridge (not loaded via extension-host-worker)
-const _skillId = process.env.MOMAI_EXTENSION_ID || 'whatsapp'
-const _dataDir =
-  process.env.MOMAI_DATA_DIR ||
-  process.env.MOMAI_NODE_CORE_DATA_DIR ||
-  path.resolve(__dirname, '..', '..', '..', '..', 'data')
-// Mode-scoped dir supplied by the host so Symlink and Testar Loja never share
-// the WhatsApp session (baileys-auth) or media. Falls back to the legacy store
-// path when an older host does not provide it.
-const _storageBase =
-  process.env.MOMAI_EXTENSION_STORAGE_DIR || path.join(_dataDir, 'extensions', _skillId)
+// Self-contained momai bridge (not loaded via extension-host-worker).
+// The host always hands the worker its mode-scoped storage directory; never
+// derive sibling data paths from MOMAI_DATA_DIR/__dirname.
+const _skillId = process.env.MOMAI_EXTENSION_ID || 'momai-whatsapp'
+const _storageBaseEnv = String(process.env.MOMAI_EXTENSION_STORAGE_DIR || '').trim()
+if (!_storageBaseEnv) {
+  throw new Error('MOMAI_EXTENSION_STORAGE_DIR is required by the WhatsApp worker')
+}
+const _storageBase = path.resolve(_storageBaseEnv)
+// Host contract note (MF-13): Signal auth credentials use encrypted
+// momai.sessionFiles when the host exposes it (legacy local auth dir fallback
+// below). Media files still use this mode-scoped storageDir because the public
+// SDK only exposes read-only media URLs (no upload/write API) and sessionFiles
+// caps (5 MB/file) are unsuitable for documents/videos.
+
+function _debugLog(...args: any[]) {
+  if (_isDebugLoggingEnabled()) console.log(...args)
+}
 
 // Host-owned storage via IPC (Phase 1): same storage/collections/sessionFiles
 // shape as the pool bridge, executed by the parent process against the
@@ -501,9 +793,9 @@ async function getDefaultContact() {
 }
 
 class MessageRetryCache {
-  store: Map<any, any> = new Map()
-  constructor() {
-    this.store = new Map()
+  store: any
+  constructor(maxEntries = 500) {
+    this.store = _createBoundedMap(maxEntries)
   }
   get(key) {
     return this.store.get(key)
@@ -515,15 +807,19 @@ class MessageRetryCache {
     this.store.delete(key)
   }
   delete(key) {
-    this.del(key)
+    this.store.delete(key)
   }
   has(key) {
     return this.store.has(key)
   }
+  clear() {
+    this.store.clear()
+  }
 }
-const msgRetryCounterCache = new MessageRetryCache()
+const msgRetryCounterCache = new MessageRetryCache(500)
 
 const fsSync = require('fs')
+// jid -> timestamp of last repair request; bounded/expired to avoid growth.
 const lastSessionReset = new Map()
 // A stuck own-device session retries the same message every ~5.5s. Only clear
 // after a few failures so a transient decrypt error never destroys a session.
@@ -702,8 +998,8 @@ async function repairSession(jid) {
   if (now - lastReset < SESSION_REPAIR_COOLDOWN_MS) {
     return
   }
-  lastSessionReset.set(jid, now)
-  momai.log(`[whatsapp] Triggering session repair for ${jid} (Signal re-handshake)`)
+  _markSessionReset(jid, now)
+  momai.log(`[whatsapp] Triggering session repair for ${_redactJidForLog(jid)} (Signal re-handshake)`)
 
   if (jid.endsWith('@g.us')) {
     await resetGroupSenderKeyMemory(jid)
@@ -797,17 +1093,19 @@ async function forceClearSession(jid) {
       }
 
       await sock.authState.keys.set({ session: keysToNull })
-      momai.log(`[whatsapp] Cleared session for ${jid} (Signal re-handshake on next send)`)
+      momai.log(`[whatsapp] Cleared session for ${_redactJidForLog(jid)} (Signal re-handshake on next send)`)
     } catch (err: any) {
-      momai.log(`[whatsapp] Failed to clear session for ${jid}: ${err.message}`)
+      momai.log(`[whatsapp] Failed to clear session for ${_redactJidForLog(jid)}: ${err.message}`)
     }
   } else {
     for (const file of sessionFiles) {
       try {
         fsSync.unlinkSync(file)
-        momai.log(`[whatsapp] Cleared stale session file: ${path.basename(file)}`)
+        momai.log(`[whatsapp] Cleared stale session file: ${_redactIdentifier(path.basename(file))}`)
       } catch (err: any) {
-        momai.log(`[whatsapp] Failed to delete session file ${path.basename(file)}: ${err.message}`)
+        momai.log(
+          `[whatsapp] Failed to delete session file ${_redactIdentifier(path.basename(file))}: ${err.message}`
+        )
       }
     }
   }
@@ -836,14 +1134,14 @@ async function repairSelfLidSession(reason) {
     if (!selfLidRepairWarned.has(lidUser)) {
       selfLidRepairWarned.add(lidUser)
       momai.log(
-        `[whatsapp] Own LID session for ${lidUser} still failing after ${budget.attempts} repairs; ` +
+        `[whatsapp] Own LID session still failing after ${budget.attempts} repairs; ` +
         'a new WhatsApp pairing may be required'
       )
     }
     return
   }
-  lastSessionReset.set(cooldownKey, now)
-  momai.log(`[whatsapp] Clearing own LID sessions for ${lidUser} (${reason})`)
+  _markSessionReset(cooldownKey, now)
+  momai.log(`[whatsapp] Clearing own LID sessions (${reason})`)
   await forceClearSession(`${lidUser}@lid`)
 }
 
@@ -879,7 +1177,7 @@ function handleLogEvent(obj, msgStr = '') {
     const lastReset = lastSessionReset.get(jid) || 0
     if (now - lastReset >= SESSION_REPAIR_COOLDOWN_MS) {
       repairSession(jid).catch((e) => {
-        momai.log(`[whatsapp] Error repairing session for ${jid}: ${e.message}`)
+        momai.log(`[whatsapp] Error repairing session for ${_redactJidForLog(jid)}: ${e.message}`)
       })
     }
   }
@@ -930,6 +1228,11 @@ function _shouldLogStreamError(msgText) {
 // so identical decryption failure errors for the same JID are throttled to one log line per 2 minutes.
 const lastDecryptErrorLog = new Map<string, number>()
 const DECRYPT_ERROR_THROTTLE_MS = 120000
+const SESSION_RESET_MAX_ENTRIES = 500
+const DECRYPT_ERROR_MAX_ENTRIES = 500
+function _markSessionReset(key: string, now = Date.now()) {
+  _setBoundedTimestamp(lastSessionReset, key, now, SESSION_RESET_MAX_ENTRIES, 6 * 60 * 60 * 1000)
+}
 function _shouldLogDecryptError(msgText, detail, jid) {
   const combined = String(msgText || '') + ' ' + String(detail || '')
   if (!isDecryptFailureDetail(combined)) return true
@@ -937,7 +1240,13 @@ function _shouldLogDecryptError(msgText, detail, jid) {
   const now = Date.now()
   const last = lastDecryptErrorLog.get(key) || 0
   if (now - last < DECRYPT_ERROR_THROTTLE_MS) return false
-  lastDecryptErrorLog.set(key, now)
+  _setBoundedTimestamp(
+    lastDecryptErrorLog,
+    key,
+    now,
+    DECRYPT_ERROR_MAX_ENTRIES,
+    DECRYPT_ERROR_THROTTLE_MS * 10
+  )
   return true
 }
 
@@ -970,6 +1279,27 @@ function _clearReconnectTimer() {
  * notification settings) are intentionally preserved, matching the explicit
  * disconnect behavior.
  */
+function _clearAccountScopedMemory() {
+  chatHistory = []
+  totalMessages = 0
+  waContacts = {}
+  contactNames = {}
+  disabledContacts = []
+  deletedConversations = {}
+  deletedConversationNames = {}
+  _rebuildTombstoneIndexes()
+  waContactsSnapshot = null
+  waContactsDirty = false
+  presenceState.clear()
+  presenceSubscribed.clear()
+  presenceGatedLogged.clear()
+  waPrivacySettings = {}
+  _loadChatHistoryPromise = null
+  unreadBadgeJids.clear()
+  _unreadBadgesLoaded = false
+  if (!presencePolicy?.customized) presencePolicy = _createDefaultPresencePolicy()
+}
+
 function _resetSessionState() {
   if (sock) {
     try {
@@ -985,15 +1315,8 @@ function _resetSessionState() {
   connected = false
   lastQr = null
   lastQrAt = 0
-  waContacts = {}
-  chatHistory = []
-  totalMessages = 0
   _currentPhone = null
-  presenceState.clear()
-  presenceSubscribed.clear()
-  presenceGatedLogged.clear()
-  waPrivacySettings = {}
-  if (!presencePolicy?.customized) presencePolicy = _createDefaultPresencePolicy()
+  _clearAccountScopedMemory()
 }
 
 let disabledContacts: any[] = []
@@ -1179,9 +1502,11 @@ function _connectionQrCardNow() {
 const RE_ENCRYPT_DEBOUNCE_MS = 1000
 let reEncryptDebounceTimer = null
 function _scheduleReEncrypt() {
+  if (_authMode === 'sessionFiles') return
   if (reEncryptDebounceTimer) return
   reEncryptDebounceTimer = setTimeout(() => {
     reEncryptDebounceTimer = null
+    if (_authMode === 'sessionFiles') return
     reEncryptCredsAfterBaileys(path.join(momai.storage.storageDir, 'baileys-auth')).catch((err) =>
       momai.log(`debounced re-encrypt failed: ${err.message}`)
     )
@@ -1206,6 +1531,9 @@ function _hasSavedSession() {
       creds.registrationId > 0
     ) {
       return true
+    }
+    if (_authMode === 'sessionFiles') {
+      return _isAuthCredsUsable(_cachedAuthCreds)
     }
     const cp = path.join(momai.storage.storageDir, 'baileys-auth', 'creds.json')
     const ecp = path.join(momai.storage.storageDir, 'baileys-auth', 'creds.json.enc')
@@ -1615,7 +1943,6 @@ function populateContactsFromChatHistory() {
 let chatHistory: any[] = []
 let totalMessages = 0
 let _currentPhone: string | null = null
-let receivedJids = new Set()
 
 function _messageCacheKey(key) {
   if (!key?.id) return null
@@ -1660,7 +1987,7 @@ async function resetGroupSenderKeyMemory(groupJid) {
       // null → removeData (com o file-lock do Baileys), forçando re-distribuição
       // de SKDM na próxima mensagem do grupo. É o comportamento canônico.
       await sock.authState.keys.set({ 'sender-key-memory': { [groupJid]: null } })
-      momai.log(`Cleared sender-key-memory for ${groupJid}`)
+      momai.log(`Cleared sender-key-memory for ${_redactJidForLog(groupJid)}`)
     } catch (e) {
       momai.log(`Failed to reset in-memory sender-key-memory: ${e.message}`)
     }
@@ -1720,11 +2047,11 @@ async function prepareGroupForSend(groupJid) {
   }
 
   const participantIds = meta?.participants?.map((p) => p.id) || []
-  momai.log(`prepareGroupForSend: ${groupJid} participants=${JSON.stringify(participantIds)}`)
+  momai.log(`prepareGroupForSend: ${_redactJidForLog(groupJid)} participants=${participantIds.length}`)
 
   if (isSenderKeyMemoryStale(groupJid, participantIds)) {
     momai.log(
-      `prepareGroupForSend: stale sender-key-memory for ${groupJid} (${participantIds.length} participants)`
+      `prepareGroupForSend: stale sender-key-memory for ${_redactJidForLog(groupJid)} (${participantIds.length} participants)`
     )
     await resetGroupSenderKeyMemory(groupJid)
   }
@@ -1805,15 +2132,37 @@ function _getDeletedConversationsKey() {
 }
 
 async function loadDeletedConversations() {
+  // Fail closed: never load unscoped tombstones without an account phone.
+  if (!_currentPhone) {
+    deletedConversations = {}
+    _rebuildTombstoneIndexes()
+    return
+  }
   try {
-    const keys = [
-      ...new Set([_currentPhone ? _getDeletedConversationsKey() : null, DELETED_CONVERSATIONS_KEY].filter(Boolean))
-    ]
-    for (const key of keys) {
+    const scopedKey = _getDeletedConversationsKey()
+    let legacyFound = false
+    const readInto = async (key: string) => {
       const saved = await momai.storage.get(key)
-      if (saved && typeof saved === 'object') {
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
         Object.assign(deletedConversations, saved)
       }
+    }
+    try {
+      await readInto(scopedKey)
+    } catch { }
+    try {
+      await readInto(DELETED_CONVERSATIONS_KEY)
+      legacyFound = true
+    } catch { }
+    _pruneAllTombstones()
+    _rebuildTombstoneIndexes()
+    if (legacyFound) {
+      await _persistDeletedConversations()
+      try {
+        if (typeof momai.storage.delete === 'function') {
+          await momai.storage.delete(DELETED_CONVERSATIONS_KEY)
+        }
+      } catch { }
     }
   } catch (e: any) {
     momai.log(`loadDeletedConversations: ${e?.message || e}`)
@@ -1823,50 +2172,52 @@ async function loadDeletedConversations() {
   } catch { }
 }
 
+function _isMessageTombstoned(key: string): boolean {
+  const ts = _msgTombstoneIndex.get(key)
+  return ts !== undefined && ts > 0
+}
+
+function _isChatTombstoned(candidates: Set<string>, timestampSec: number): boolean {
+  for (const candidate of candidates) {
+    const deletedAt = _chatTombstoneIndex.get(candidate)
+    if (deletedAt && (!timestampSec || timestampSec <= deletedAt)) return true
+  }
+  for (const [key, deletedAt] of _chatTombstoneIndex) {
+    if (!deletedAt) continue
+    if ([...candidates].some((c) => _isSameChat(c, key))) {
+      if (!timestampSec || timestampSec <= deletedAt) return true
+    }
+  }
+  return false
+}
+
 function isMessageFromDeletedConversation(jid: string | null | undefined, timestampSec: number, messageId?: string | null): boolean {
-  if (messageId && deletedConversations[`msg_${messageId}`]) return true
-  if (jid && timestampSec && deletedConversations[`msg_${jid}_${timestampSec}`]) return true
+  if (messageId && _isMessageTombstoned(String(messageId))) return true
+  if (jid && timestampSec && _isMessageTombstoned(`${jid}_${timestampSec}`)) return true
   if (!jid) return false
   if (jid.endsWith('@g.us')) {
     const clean = jid.includes(':') ? `${jid.split('@')[0].split(':')[0]}@${jid.split('@')[1]}` : jid
-    if (timestampSec && deletedConversations[`msg_${clean}_${timestampSec}`]) return true
-    for (const key of Object.keys(deletedConversations)) {
-      if (key.startsWith('msg_')) continue
-      const deletedAt = Number(deletedConversations[key]) || 0
-      if (!deletedAt) continue
-      if (key === jid || key === clean || _isSameChat(key, clean)) {
-        if (timestampSec <= deletedAt) {
-          return true
-        }
-      }
-    }
-    return false
+    if (timestampSec && _isMessageTombstoned(`${clean}_${timestampSec}`)) return true
+    return _isChatTombstoned(new Set([jid, clean]), timestampSec)
   }
   const std = resolveStandardJid(jid) || jid
-  if (std && timestampSec && deletedConversations[`msg_${std}_${timestampSec}`]) return true
+  if (std && timestampSec && _isMessageTombstoned(`${std}_${timestampSec}`)) return true
   const rawNum = std.split('@')[0].replace(/\D/g, '')
   const matchedContact =
     waContacts[jid] ||
     waContacts[std] ||
     (rawNum ? Object.values<any>(waContacts).find((c) => c.phone === rawNum || c.id?.split('@')[0] === rawNum) : null)
   const candidates = new Set<string>([jid, std])
-  if (rawNum) candidates.add(rawNum)
+  if (rawNum) {
+    candidates.add(rawNum)
+    candidates.add(`${rawNum}@s.whatsapp.net`)
+  }
   if (matchedContact) {
     if (matchedContact.id) candidates.add(matchedContact.id)
     if (matchedContact.lid) candidates.add(matchedContact.lid)
     if (matchedContact.phone) candidates.add(matchedContact.phone)
   }
-  for (const key of Object.keys(deletedConversations)) {
-    if (key.startsWith('msg_')) continue
-    const deletedAt = Number(deletedConversations[key]) || 0
-    if (!deletedAt) continue
-    if (candidates.has(key) || [...candidates].some((c) => _isSameChat(c, key))) {
-      if (timestampSec <= deletedAt) {
-        return true
-      }
-    }
-  }
-  return false
+  return _isChatTombstoned(candidates, timestampSec)
 }
 
 
@@ -1952,7 +2303,7 @@ function buildPersistedHistorySnapshot(limit = MAX_PERSISTED_CONVERSATIONS) {
       .map(([jid]) => jid)
   )
 
-  return chatHistory.filter((m) => keepJids.has(m.jid))
+  return chatHistory.filter((m) => _shouldPersistHistoryEntry(m) && keepJids.has(m.jid))
 }
 
 /** Periodic prune: history lives as one row per message, retention enforced by age. */
@@ -1966,7 +2317,7 @@ async function persistChatHistorySnapshot() {
 
 /** Ao fechar o app: alinha memoria ao limite e poda registros vencidos. */
 async function flushPersistedChatHistory() {
-  if (chatHistory.length === 0) return
+  if (!_currentPhone || chatHistory.length === 0) return
   try {
     chatHistory = buildPersistedHistorySnapshot()
     await _pruneHistoryMessages(momai, _HISTORY_RETENTION_MS)
@@ -1978,18 +2329,21 @@ async function flushPersistedChatHistory() {
 let _loadChatHistoryPromise: Promise<boolean> | null = null
 
 async function loadChatHistory() {
+  if (!_currentPhone) return false
   if (chatHistory.length > 0) return true
   if (_loadChatHistoryPromise) return _loadChatHistoryPromise
   _loadChatHistoryPromise = (async () => {
     try {
       await loadDeletedConversations()
+      const phone = _currentPhone
+      if (!phone) return false
+      // Legacy unscoped CHAT_HISTORY_KEY is migrated once into the current
+      // phone's scoped collection rows and deleted after backfill.
       const sources = [
-        ...new Set([_currentPhone ? _getChatHistoryKey() : null, CHAT_HISTORY_KEY].filter(Boolean))
-      ].map((key) => ({
-        key,
-        phone: key === CHAT_HISTORY_KEY ? null : _currentPhone || null
-      }))
-      const saved = await _loadHistoryMessages(momai, { sources, phone: _currentPhone || null })
+        { key: _getChatHistoryKey(), phone },
+        { key: CHAT_HISTORY_KEY, phone }
+      ]
+      const saved = await _loadHistoryMessages(momai, { sources, phone })
       if (!Array.isArray(saved) || saved.length === 0) return false
       const validSaved = saved.filter(
         (m: any) =>
@@ -2013,6 +2367,7 @@ async function loadChatHistory() {
 
 let _persistHistoryTimer = null
 function schedulePersistChatHistory() {
+  if (!_currentPhone) return
   if (_persistHistoryTimer) clearTimeout(_persistHistoryTimer)
   _persistHistoryTimer = setTimeout(() => {
     _persistHistoryTimer = null
@@ -2027,18 +2382,24 @@ function _getUnreadBadgeKey() {
 async function loadUnreadBadges() {
   if (_unreadBadgesLoaded) return
   _unreadBadgesLoaded = true
+  if (!_currentPhone) return
   try {
-    const keys = [
-      ...new Set([_currentPhone ? _getUnreadBadgeKey() : null, UNREAD_BADGE_KEY].filter(Boolean))
-    ]
-    for (const key of keys) {
-      const saved = await momai.storage.get(key)
-      if (Array.isArray(saved) && saved.length > 0) {
-        saved
-          .filter((v) => typeof v === 'string' && v.includes('@'))
-          .forEach((v) => unreadBadgeJids.add(v))
-        momai.log(`loadUnreadBadges: ${unreadBadgeJids.size} from ${key}`)
-        return
+    const scopedKey = _getUnreadBadgeKey()
+    const scoped = await momai.storage.get(scopedKey)
+    if (Array.isArray(scoped) && scoped.length > 0) {
+      scoped
+        .filter((v) => typeof v === 'string' && v.includes('@'))
+        .forEach((v) => unreadBadgeJids.add(v))
+      return
+    }
+    const legacy = await momai.storage.get(UNREAD_BADGE_KEY)
+    if (Array.isArray(legacy) && legacy.length > 0) {
+      legacy
+        .filter((v) => typeof v === 'string' && v.includes('@'))
+        .forEach((v) => unreadBadgeJids.add(v))
+      await momai.storage.set(scopedKey, [...unreadBadgeJids]).catch(() => { })
+      if (scopedKey !== UNREAD_BADGE_KEY && typeof momai.storage.delete === 'function') {
+        await momai.storage.delete(UNREAD_BADGE_KEY).catch(() => { })
       }
     }
   } catch (e) {
@@ -2047,6 +2408,7 @@ async function loadUnreadBadges() {
 }
 
 function persistUnreadBadges() {
+  if (!_currentPhone) return
   try {
     momai.storage.set(_getUnreadBadgeKey(), [...unreadBadgeJids]).catch(() => { })
   } catch { }
@@ -2427,6 +2789,40 @@ function _isContactDisabled(jid) {
 
 /** Normaliza um contato (nome/número/JID) para um JID canônico para o
  * disabledContacts. Se não resolve, vira `dígitos@s.whatsapp.net`. */
+/**
+ * Links a LID to a phone JID using only server-authenticated mappings
+ * (contact.lid from sync/upsert or chats.phoneNumberShare). Never pushName.
+ */
+function _linkServerLidMapping(lid, jid) {
+  const lidJid = String(lid || '').trim()
+  const rawJid = String(jid || '').trim()
+  if (!lidJid.endsWith('@lid') || !rawJid.endsWith('@s.whatsapp.net')) return false
+  const phoneJid = `${rawJid.split('@')[0].split(':')[0]}@s.whatsapp.net`
+  const lidNorm = `${lidJid.split('@')[0].split(':')[0]}@lid`
+  if (!phoneJid.includes('@') || !lidNorm.includes('@')) return false
+  const phoneDigits = phoneJid.split('@')[0].replace(/\D/g, '')
+  if (!phoneDigits) return false
+  const existing = waContacts[phoneJid]
+  if (existing) {
+    if (existing.lid === lidNorm) return false
+    existing.lid = lidNorm
+  } else {
+    waContacts[phoneJid] = {
+      id: phoneJid,
+      name: null,
+      notify: null,
+      verifiedName: null,
+      phone: phoneDigits,
+      lid: lidNorm,
+      addressBook: false
+    }
+  }
+  momai.log(
+    `[whatsapp] linked server LID mapping ${_redactJidForLog(lidNorm)} -> ${_redactJidForLog(phoneJid)}`
+  )
+  return true
+}
+
 function _normalizeContactId(raw) {
   const resolved = resolveJidForSending(raw)
   if (resolved && resolved.includes('@')) return resolved
@@ -2438,13 +2834,10 @@ function _cleanupStaleContacts() {
   let changed = false
   for (const [key, contact] of Object.entries<any>(waContacts)) {
     if (!key.endsWith('@lid')) continue
+    // Only merge/remove a duplicate LID entry when the standard contact was
+    // linked by a server-provided mapping (contact.lid / phoneNumberShare).
     const standardMatch = Object.values<any>(waContacts).find(
-      (c) =>
-        c.id &&
-        c.id.endsWith('@s.whatsapp.net') &&
-        ((contact.name && c.name === contact.name) ||
-          (contact.notify && c.notify === contact.notify) ||
-          (contact.verifiedName && c.verifiedName === contact.verifiedName))
+      (c) => c.id && c.id.endsWith('@s.whatsapp.net') && c.lid === key
     )
     // Sem contato padrão equivalente, a entrada @lid é a ÚNICA chave daquela
     // conversa (WhatsApp endereça parte dos DMs por LID). Apagá-la derrubava
@@ -2500,24 +2893,86 @@ function _getWaPrivacySettingsKey() {
  * "Meus contatos": only entries with an address-book name (or a business
  * verified name) count — a push name alone does not.
  */
+function _presenceContactCandidates(raw, standard) {
+  const rawIsLid = raw.endsWith('@lid')
+  const entries = Object.values<any>(waContacts || {}).filter(Boolean)
+  let standardContact: any = null
+  if (!rawIsLid) {
+    standardContact =
+      waContacts[raw] ||
+      (standard && standard !== raw ? waContacts[standard] : null) ||
+      entries.find(
+        (c) =>
+          c.id === raw ||
+          (standard && c.id === standard) ||
+          (c.lid === raw && c.id && !c.id.endsWith('@lid'))
+      ) ||
+      null
+  } else {
+    const rawLidBase = raw.includes('@') ? `${raw.split('@')[0].split(':')[0]}@lid` : raw
+    standardContact =
+      entries.find(
+        (c) =>
+          c.id &&
+          c.id !== raw &&
+          c.lid &&
+          !c.id.endsWith('@lid') &&
+          `${String(c.lid).split('@')[0].split(':')[0]}@lid` === rawLidBase
+      ) || null
+  }
+  const lidEntry = waContacts[raw] && rawIsLid ? waContacts[raw] : null
+  const standardJid =
+    standardContact?.id && !String(standardContact.id).endsWith('@lid')
+      ? String(standardContact.id)
+      : standard && standard !== raw && !standard.endsWith('@lid')
+        ? standard
+        : null
+  let phone = ''
+  if (!rawIsLid) {
+    phone = _normalizePrivacyPhone(standardContact?.phone || standardJid || raw)
+  } else {
+    // A LID number is an opaque identifier, never a phone number.
+    phone = standardContact ? _normalizePrivacyPhone(standardContact.phone || standardJid) : ''
+  }
+  const lid = rawIsLid
+    ? raw
+    : String(standardContact?.lid || waContacts[raw]?.lid || lidEntry?.lid || '')
+  return { standardContact, lidEntry, standardJid, phone, lid }
+}
+
 function _presenceSubjectFor(jid) {
   const raw = String(jid || '').trim()
+  if (!raw) return { jid: '', phone: '', lid: '', jids: [], phones: [], aliases: [], isContact: false }
   const standard = resolveStandardJid(raw) || raw
-  const digits = _normalizePrivacyPhone(raw)
-  let entry = waContacts[raw] || (standard !== raw ? waContacts[standard] : null)
-  if (!entry && digits) {
-    entry = Object.values<any>(waContacts).find((c) => c && c.phone === digits) || null
+  const { standardContact, lidEntry, standardJid, phone, lid } = _presenceContactCandidates(raw, standard)
+  const keysForNames = [raw, standard, standardJid, phone, lid]
+  const savedName = keysForNames.some((key) => {
+    if (!key) return false
+    if (contactNames[key]) return true
+    const local = String(key).split('@')[0].split(':')[0]
+    const digits = local.replace(/\D/g, '')
+    return Boolean((local && contactNames[local]) || (digits && contactNames[digits]))
+  })
+  // "Meus contatos" = user-saved name or an address-book entry from
+  // contacts.upsert. Push names, chat names and business verifiedName alone
+  // must not classify a stranger as an address-book contact.
+  const addressBookContact =
+    standardContact?.addressBook === true ||
+    (!raw.endsWith('@lid') && waContacts[raw]?.addressBook === true)
+  const isContact = Boolean(savedName || addressBookContact)
+  const jids = [...new Set([raw, standardJid, lid, standard].filter((v) => typeof v === 'string' && v.includes('@')))]
+  const aliases = [...new Set([...jids, lidEntry?.id].filter((v) => typeof v === 'string' && v.includes('@')))]
+  return {
+    jid: raw,
+    phone: phone || null,
+    phoneJid: phone ? `${phone}@s.whatsapp.net` : null,
+    lid: lid || null,
+    standardJid: standardJid || null,
+    jids,
+    phones: phone ? [phone] : [],
+    aliases,
+    isContact
   }
-  // "Meus contatos" = nome vindo da agenda (contacts.upsert) ou nome salvo pelo
-  // usuário na própria extensão. `notify` (push name) sozinho não conta.
-  const savedName =
-    contactNames[raw] ||
-    (digits ? contactNames[digits] : null) ||
-    (standard !== raw ? contactNames[standard] : null) ||
-    entry?.name ||
-    null
-  const isContact = Boolean(savedName || entry?.verifiedName)
-  return { jid: raw, phone: digits, isContact }
 }
 
 /**
@@ -2527,26 +2982,26 @@ function _presenceSubjectFor(jid) {
  */
 function _presenceAliases(jid) {
   const raw = String(jid || '').trim()
-  const keys = new Set([raw])
   if (!raw) return []
-  const standard = resolveStandardJid(raw)
-  if (standard && standard !== raw) keys.add(standard)
-  for (const key of [...keys]) {
-    const linked = waContacts[key]?.lid
-    if (typeof linked === 'string' && linked.includes('@')) keys.add(linked)
+  const subject = _presenceSubjectFor(raw)
+  const keys = new Set<string>([raw, ...(subject.jids || []), ...(subject.aliases || [])])
+  if (subject.phone) {
+    keys.add(String(subject.phone))
+    keys.add(`${subject.phone}@s.whatsapp.net`)
   }
   return [...keys].filter((key) => typeof key === 'string' && key.includes('@'))
 }
 
-/** Finds a stored presence entry by exact jid, alias or digits (jid variants). */
+/** Finds a stored presence entry by exact jid, alias or resolved subject keys. */
 function _findPresenceEntry(jid) {
   for (const key of _presenceAliases(jid)) {
     if (presenceState.has(key)) return presenceState.get(key)
   }
-  const digits = _normalizePrivacyPhone(jid)
-  if (!digits) return null
+  const subject = _presenceSubjectFor(jid)
+  const keys = _presenceSubjectKeys(subject)
   for (const [key, entry] of presenceState) {
-    if (_normalizePrivacyPhone(key) === digits) return entry
+    const normalized = _normalizePresenceSubjectKey(key)
+    if (normalized && keys.has(normalized)) return entry
   }
   return null
 }
@@ -2598,14 +3053,18 @@ function _storePresenceEntry(jid, data, now) {
   const gated = _applyPresencePolicy(presencePolicy, subject, data)
   const hasOnline = Object.prototype.hasOwnProperty.call(gated, 'online')
   const hasLastSeen = Object.prototype.hasOwnProperty.call(gated, 'lastSeen')
+  const onlineAllowed = _presencePolicyAllows(presencePolicy, 'online', subject)
+  const lastSeenAllowed = _presencePolicyAllows(presencePolicy, 'lastSeen', subject)
   if (!hasOnline && !hasLastSeen) {
     presenceState.delete(jid)
     return false
   }
   const previous = presenceState.get(jid) || {}
   const next: any = { updatedAt: now }
-  next.online = hasOnline ? gated.online : Boolean(previous.online)
-  next.lastSeen = hasLastSeen ? gated.lastSeen : previous.lastSeen || null
+  if (onlineAllowed) next.online = hasOnline ? gated.online : Boolean(previous.online)
+  if (lastSeenAllowed) next.lastSeen = hasLastSeen ? gated.lastSeen : null
+  if (!onlineAllowed) delete next.online
+  if (!lastSeenAllowed) delete next.lastSeen
   // Grava também nos JIDs equivalentes (telefone <-> LID) para a conversa
   // encontrar a presença independente de qual chave o servidor usou.
   for (const alias of _presenceAliases(jid)) presenceState.set(alias, next)
@@ -2636,17 +3095,23 @@ function _storePresenceEntry(jid, data, now) {
 
 let _persistPresenceTimer: any = null
 function _schedulePersistPresenceCache() {
+  if (!_currentPhone) return
   if (_persistPresenceTimer) return
   _persistPresenceTimer = setTimeout(async () => {
     _persistPresenceTimer = null
+    if (!_currentPhone) return
     try {
+      const now = Date.now()
       const serialized: Record<string, { lastSeen: number; updatedAt: number }> = {}
       for (const [key, entry] of presenceState) {
-        if (entry?.lastSeen) {
-          serialized[key] = {
-            lastSeen: Number(entry.lastSeen),
-            updatedAt: Number(entry.updatedAt) || Date.now()
-          }
+        if (!entry?.lastSeen) continue
+        if (!_isPresenceCacheFresh(entry, now, _PRESENCE_CACHE_TTL_MS)) continue
+        // Re-gate at persist time: a denied lastSeen never reaches disk.
+        const payload = _presencePayload(key, now)
+        if (!payload?.lastSeen) continue
+        serialized[key] = {
+          lastSeen: Number(payload.lastSeen),
+          updatedAt: Number(entry.updatedAt) || now
         }
       }
       await momai.storage.set(_getPresenceCacheKey(), serialized)
@@ -2657,46 +3122,38 @@ function _schedulePersistPresenceCache() {
 }
 
 async function _loadPresenceCache() {
+  if (!_currentPhone) return
   try {
-    const keys = [
-      ...new Set([_currentPhone ? _getPresenceCacheKey() : null, PRESENCE_CACHE_KEY].filter(Boolean))
-    ]
-    for (const key of keys) {
-      const saved = await momai.storage.get(key as string)
-      if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
-        for (const [jid, entry] of Object.entries<any>(saved)) {
-          if (!entry || !entry.lastSeen) continue
-          const normJid = String(jid).trim()
-          if (!normJid) continue
-          if (!presenceState.has(normJid)) {
-            presenceState.set(normJid, {
-              online: false,
-              lastSeen: Number(entry.lastSeen) || null,
-              updatedAt: Number(entry.updatedAt) || Date.now()
-            })
-          }
-        }
-      }
+    const key = _getPresenceCacheKey()
+    const saved = await momai.storage.get(key)
+    const fresh = _filterPresenceCache(saved, Date.now(), _PRESENCE_CACHE_TTL_MS)
+    let loaded = 0
+    for (const [jid, entry] of Object.entries<any>(fresh)) {
+      const normJid = String(jid).trim()
+      if (!normJid || presenceState.has(normJid)) continue
+      const subject = _presenceSubjectFor(normJid)
+      if (!_presencePolicyAllows(presencePolicy, 'lastSeen', subject)) continue
+      presenceState.set(normJid, {
+        online: false,
+        lastSeen: Number(entry.lastSeen) || null,
+        updatedAt: Number(entry.updatedAt) || Date.now()
+      })
+      loaded++
     }
-    momai.log(`[presence] loaded cached presence for ${presenceState.size} contact(s)`)
+    if (loaded > 0) momai.log(`[presence] loaded cached presence for ${loaded} contact(s)`)
   } catch (err: any) {
     momai.log(`[presence] loadPresenceCache failed: ${err?.message || err}`)
   }
 }
 
 async function _loadWaPrivacySettings() {
+  if (!_currentPhone) return
   try {
-    const keys = [
-      ...new Set([_currentPhone ? _getWaPrivacySettingsKey() : null, WA_PRIVACY_SETTINGS_KEY].filter(Boolean))
-    ]
-    for (const key of keys) {
-      const saved = await momai.storage.get(key as string)
-      if (saved && typeof saved === 'object' && Object.keys(saved).length > 0) {
-        waPrivacySettings = saved
-        if (!presencePolicy?.customized) {
-          presencePolicy = _derivePresencePolicy(saved)
-        }
-        break
+    const saved = await momai.storage.get(_getWaPrivacySettingsKey())
+    if (saved && typeof saved === 'object' && Object.keys(saved).length > 0) {
+      waPrivacySettings = saved
+      if (!presencePolicy?.customized) {
+        presencePolicy = _derivePresencePolicy(saved)
       }
     }
   } catch (err: any) {
@@ -2716,15 +3173,21 @@ function _replayPresenceForPolicy() {
 }
 
 async function _loadPresencePolicy() {
+  if (!_currentPhone) {
+    if (!presencePolicy?.customized) presencePolicy = _createDefaultPresencePolicy()
+    return
+  }
   try {
     const stored = await momai.storage.get(_getPresencePolicyKey())
-    if (stored) presencePolicy = _normalizePresencePolicy(stored)
+    presencePolicy = stored ? _normalizePresencePolicy(stored) : _createDefaultPresencePolicy()
   } catch (e) {
+    presencePolicy = _createDefaultPresencePolicy()
     momai.log(`loadPresencePolicy: ${e?.message || e}`)
   }
 }
 
 async function _persistPresencePolicy() {
+  if (!_currentPhone) return
   try {
     await momai.storage.set(_getPresencePolicyKey(), presencePolicy)
   } catch (e) {
@@ -2738,12 +3201,12 @@ async function _persistPresencePolicy() {
  * verbatim, so no visibility rule is invented by the extension.
  */
 async function _syncAccountPrivacies(force) {
-  if (!sock || !connected) return
+  if (!sock || !connected) return false
   try {
     const settings = await withTimeout(sock.fetchPrivacySettings(force === true), 8000)
     if (settings && typeof settings === 'object') {
       waPrivacySettings = settings
-      void momai.storage.set(_getWaPrivacySettingsKey(), settings)
+      if (_currentPhone) void momai.storage.set(_getWaPrivacySettingsKey(), settings)
       momai.log(
         `[presence] whatsapp privacy: last=${settings.last || '-'} online=${settings.online || '-'} profile=${settings.profile || '-'}`
       )
@@ -2754,9 +3217,16 @@ async function _syncAccountPrivacies(force) {
           `[presence] derived policy: online=${presencePolicy.online.mode} lastSeen=${presencePolicy.lastSeen.mode}`
         )
       }
+      return true
     }
+    throw new Error('invalid privacy settings response')
   } catch (e) {
     momai.log(`[presence] fetchPrivacySettings failed: ${e?.message || e}`)
+    if (!presencePolicy?.customized) {
+      presencePolicy = _createDefaultPresencePolicy()
+      _replayPresenceForPolicy()
+    }
+    return false
   }
 }
 
@@ -2764,7 +3234,8 @@ async function _syncAccountPrivacies(force) {
 function _recentPresenceTargets() {
   const targets = []
   const seen = new Set()
-  for (let i = chatHistory.length - 1; i >= 0 && targets.length < PRESENCE_RECENT_CONVERSATIONS; i--) {
+  // chatHistory is newest-first; walk from the start so recent chats are warmed.
+  for (let i = 0; i < chatHistory.length && targets.length < PRESENCE_RECENT_CONVERSATIONS; i++) {
     const m = chatHistory[i]
     const jid = m?.replyJid || m?.jid
     if (typeof jid !== 'string' || !jid.includes('@')) continue
@@ -2788,10 +3259,14 @@ async function _subscribePresence(jids, opts: any = {}) {
   const minAgeMs = Number.isFinite(Number(opts?.minAgeMs))
     ? Math.max(0, Number(opts.minAgeMs))
     : Infinity
+  const deadlineAt = Number.isFinite(Number(opts?.deadlineAt))
+    ? Number(opts.deadlineAt)
+    : Date.now() + 5000
   const now = Date.now()
   const accepted = []
   const targets = new Set()
   for (const raw of Array.isArray(jids) ? jids : []) {
+    if (Date.now() >= deadlineAt) break
     if (typeof raw !== 'string' || !raw.includes('@')) continue
     const jid = raw.trim()
     if (!jid || jid.endsWith('@g.us') || jid.endsWith('@newsletter')) continue
@@ -2803,18 +3278,20 @@ async function _subscribePresence(jids, opts: any = {}) {
     accepted.push(jid)
     // A stanza pode chegar pelo JID de telefone mesmo quando a conversa é LID
     // (e vice-versa): assina também a forma equivalente quando conhecida.
-    for (const alias of _presenceAliases(jid).slice(0, 2)) {
+    for (const alias of _presenceAliases(jid).slice(0, 3)) {
       if (!force && now - (presenceSubscribed.get(alias) || 0) < minAgeMs) continue
       targets.add(alias)
     }
   }
   if (targets.size === 0) return accepted
   await _mapWithConcurrency([...targets], 3, async (jid) => {
+    const remaining = deadlineAt - Date.now()
+    if (remaining <= 0) return
     try {
-      await withTimeout(sock.presenceSubscribe(jid), 5000)
-      presenceSubscribed.set(jid, Date.now())
+      await withTimeout(sock.presenceSubscribe(jid), Math.min(5000, remaining))
+      _setBoundedTimestamp(presenceSubscribed, jid, Date.now(), 1000, 30 * 60 * 1000)
     } catch (e) {
-      momai.log(`presenceSubscribe ${jid}: ${e?.message || e}`)
+      momai.log(`presenceSubscribe ${_redactJidForLog(jid)}: ${e?.message || e}`)
     }
   })
   return accepted
@@ -2822,12 +3299,17 @@ async function _subscribePresence(jids, opts: any = {}) {
 
 async function _initPresence() {
   await _loadPresencePolicy()
+  let privacySynced = false
   if (Object.keys(waPrivacySettings).length === 0) {
-    await _syncAccountPrivacies(true)
+    privacySynced = await _syncAccountPrivacies(true)
   } else {
-    void _syncAccountPrivacies(false)
+    privacySynced = await _syncAccountPrivacies(false)
   }
-  const targets = _recentPresenceTargets()
+  if (!privacySynced && !presencePolicy?.customized) {
+    presencePolicy = _createDefaultPresencePolicy()
+  }
+  await _loadPresenceCache()
+  const targets = privacySynced ? _recentPresenceTargets() : []
   const subscribed = await _subscribePresence(targets)
   momai.log(
     `[presence] init: online=${presencePolicy.online.mode} lastSeen=${presencePolicy.lastSeen.mode} ` +
@@ -2837,10 +3319,8 @@ async function _initPresence() {
 
 async function _loadPerPhoneData() {
   try {
-    const credsPath = path.join(momai.storage.storageDir, 'baileys-auth', 'creds.json')
-    const content = await fs.readFile(credsPath, 'utf-8')
-    const creds = JSON.parse(content)
-    if (creds.me?.id) {
+    const creds = await _readActiveAuthCreds()
+    if (creds?.me?.id) {
       const phone = creds.me.id.split(':')[0].replace(/\D/g, '')
       if (!phone) return
       _currentPhone = phone
@@ -2849,7 +3329,11 @@ async function _loadPerPhoneData() {
       const pn = await momai.storage.get(_getContactNamesKey())
       if (pn) contactNames = pn
       const wc = await _loadContacts(momai, {
-        sources: [{ key: _getWaContactsKey(), phone }],
+        sources: [
+          { key: _getWaContactsKey(), phone },
+          // Legacy unscoped key is migrated once only when the account phone is known.
+          { key: WA_CONTACTS_KEY, phone }
+        ],
         phone
       })
       if (Object.keys(wc).length > 0) waContacts = wc
@@ -2864,8 +3348,8 @@ async function _loadPerPhoneData() {
       }
       // Presença: preferências são por telefone (o `_currentPhone` já existe).
       await _loadPresencePolicy()
-      await _loadPresenceCache()
       await _loadWaPrivacySettings()
+      await _loadPresenceCache()
 
       let storageDirty = false
       if (_cleanupStaleContacts()) storageDirty = true
@@ -2888,37 +3372,23 @@ async function main() {
   // Acquire single instance lock
   await acquireLock()
 
-  // Restore the encrypted auth vault (written on the last clean shutdown)
-  // before anything reads creds.json or per-phone data (item 1).
-  const bootAuthDir = path.join(momai.storage.storageDir, 'baileys-auth')
-  const bootRestore = await restoreAuthVault(bootAuthDir)
-  if (bootRestore.restored > 0) {
-    momai.log(`startup: restored ${bootRestore.restored} auth file(s) from encrypted vault`)
-  }
+  // Probe sessionFiles (encrypted auth state when the host supports it) and
+  // migrate/restore the legacy local auth dir only when needed.
+  await _initAuthStorage()
 
   // Load message caches from storage
   await loadMessageCaches()
 
-  // Load whitelist (generic fallback)
-  disabledContacts = (await momai.storage.get(DISABLED_CONTACTS_KEY)) || []
-  contactNames = (await momai.storage.get(CONTACT_NAMES_KEY)) || {}
-  await loadDeletedConversations()
-  waContacts = await _loadContacts(momai, {
-    sources: [{ key: WA_CONTACTS_KEY, phone: null }],
-    phone: null
-  })
-  waContactsSnapshot = null
-
-  // Try to load per-phone data from existing creds (includes chat history)
+  // Load per-phone data from the active auth backend before any fallback:
+  // unscoped legacy keys must never be read into a fresh session.
   await _loadPerPhoneData()
-  if (!chatHistory.length) {
+  if (_currentPhone && !chatHistory.length) {
     await loadChatHistory()
   }
 
-
-  if (_cleanupStaleContacts() || _sanitizeStoredContactNames()) {
+  if (_currentPhone && (_cleanupStaleContacts() || _sanitizeStoredContactNames())) {
     _scheduleWaContactsPersist()
-    await momai.storage.set(CONTACT_NAMES_KEY, contactNames)
+    await momai.storage.set(_getContactNamesKey(), contactNames)
     momai.log('Cleaned up stale or placeholder WhatsApp contacts from fallback storage')
   }
 
@@ -2930,6 +3400,17 @@ async function main() {
   setInterval(() => {
     persistChatHistorySnapshot().catch(() => { })
   }, 30000)
+
+  // Periodic tombstone retention sweep (90d window).
+  const tombstonePruneTimer = setInterval(() => {
+    if (!_currentPhone) return
+    const removed = _pruneAllTombstones()
+    if (removed > 0) {
+      _persistDeletedConversations().catch(() => { })
+      saveDeletedConversationNames().catch(() => { })
+    }
+  }, 6 * 60 * 60 * 1000)
+  if (tombstonePruneTimer.unref) tombstonePruneTimer.unref()
 
   // Local media housekeeping (item 8): deletes only the extension's own copies
   // (audio/images/stickers/documents/videos), never the user's real WhatsApp.
@@ -2955,14 +3436,13 @@ async function main() {
   // Só auto-conecta se já existe sessão registrada (já escaneou QR antes).
   // Sem sessão, fica dormindo sem carregar Baileys até o usuário pedir QR / Conectar.
   try {
-    const fsSync = require('node:fs')
-    const pathSync = require('node:path')
-    const authDir = pathSync.join(momai.storage.storageDir, 'baileys-auth')
-    const credsFile = pathSync.join(authDir, 'creds.json')
-    const encCredsFile = pathSync.join(authDir, 'creds.json.enc')
-    const hasPlainFile = fsSync.existsSync(credsFile)
-    const hasEncFile = fsSync.existsSync(encCredsFile)
-    const shouldAutoConnect = hasPlainFile ? _hasSavedSession() : hasEncFile
+    let shouldAutoConnect = _hasSavedSession()
+    if (!shouldAutoConnect && _authMode !== 'sessionFiles') {
+      const fsSync = require('node:fs')
+      const pathSync = require('node:path')
+      const authDir = pathSync.join(momai.storage.storageDir, 'baileys-auth')
+      shouldAutoConnect = fsSync.existsSync(pathSync.join(authDir, 'creds.json.enc'))
+    }
     if (shouldAutoConnect) {
       loadBaileys()
       connect().catch((err) => momai.log(`[fix] connect async failed (não bloqueia ready): ${err.message}`))
@@ -3004,47 +3484,72 @@ async function connect() {
       sock = null
     }
 
-    receivedJids.clear()
     const version = await getBaileysVersion()
     const authDir = path.join(momai.storage.storageDir, 'baileys-auth')
+    if (!_authMode) await _initAuthStorage()
     const hasCreds = _hasSavedSession()
     momai.log(`connect: savedSession=${hasCreds}`)
-    // Decrypt creds.json.enc → creds.json before Baileys reads it, and
-    // migrate any legacy plain creds.json to creds.json.enc on first run.
-    // Trade-off: plain creds.json lives on disk while Baileys is running.
-    const restoredAuth = await restoreAuthVault(authDir)
-    if (restoredAuth.restored > 0) {
-      momai.log(`connect: restored ${restoredAuth.restored} auth file(s) from encrypted vault`)
-    }
-    if (restoredAuth.failed) {
-      momai.log('[whatsapp] WARN: auth vault could not be decrypted (safeStorage unavailable?)')
-    }
-    await migratePlainCredsToEncrypted(authDir)
-    const decrypted = await decryptCredsForBaileys(authDir)
-    // Guard against silent auth loss: if creds.json.enc (or the auth vault)
-    // exists but the decrypt call failed (e.g. OS keychain locked, safeStorage
-    // flipped unavailable), do NOT let useMultiFileAuthState create a fresh
-    // creds.json — that would overwrite the encrypted session on the
-    // next re-encrypt and silently log the user out. Surface the error
-    // and exit so the host can prompt the user to re-pair.
-    const encCredsPath = path.join(authDir, 'creds.json.enc')
-    const plainCredsPath = path.join(authDir, 'creds.json')
-    const encCredsExists = await fs.access(encCredsPath).then(
-      () => true,
-      () => false
-    )
-    const plainCredsExists = await fs.access(plainCredsPath).then(
-      () => true,
-      () => false
-    )
-    if ((encCredsExists || restoredAuth.encryptedPresent) && !plainCredsExists && !decrypted) {
-      momai.log(
-        '[whatsapp] WARN: creds.json.enc could not be decrypted ' +
-        '(safeStorage unavailable?). Keeping encrypted creds; Baileys will ' +
-        'request a new QR if it cannot use them.'
+
+    let authStateResult: any
+    if (_authMode === 'sessionFiles') {
+      try {
+        authStateResult = await _createSessionFilesAuthState({
+          sessionFiles: momai.sessionFiles,
+          bridge: _sessionAuthBridge,
+          prefix: SESSION_AUTH_PREFIX
+        })
+      } catch (err: any) {
+        momai.log(
+          `[whatsapp] ERROR: encrypted sessionFiles auth state unavailable: ${err?.message || err}`
+        )
+        throw err
+      }
+      _cachedAuthCreds = authStateResult.state?.creds || null
+    } else {
+      // Legacy fallback for hosts without sessionFiles: decrypt creds.json.enc
+      // to creds.json before Baileys reads it, keeping the encrypted backup.
+      const restoredAuth = await restoreAuthVault(authDir)
+      if (restoredAuth.restored > 0) {
+        momai.log(`connect: restored ${restoredAuth.restored} auth file(s) from encrypted vault`)
+      }
+      if (restoredAuth.failed) {
+        momai.log('[whatsapp] WARN: auth vault could not be decrypted (safeStorage unavailable?)')
+      }
+      await migratePlainCredsToEncrypted(authDir)
+      const decrypted = await decryptCredsForBaileys(authDir)
+      const encCredsPath = path.join(authDir, 'creds.json.enc')
+      const plainCredsPath = path.join(authDir, 'creds.json')
+      const encCredsExists = await fs.access(encCredsPath).then(
+        () => true,
+        () => false
       )
+      const plainCredsExists = await fs.access(plainCredsPath).then(
+        () => true,
+        () => false
+      )
+      if ((encCredsExists || restoredAuth.encryptedPresent) && !plainCredsExists && !decrypted) {
+        momai.log(
+          '[whatsapp] WARN: creds.json.enc could not be decrypted ' +
+          '(safeStorage unavailable?). Keeping encrypted creds; Baileys will ' +
+          'request a new QR if it cannot use them.'
+        )
+      }
+      authStateResult = await useMultiFileAuthState(authDir)
     }
-    const { state, saveCreds } = await useMultiFileAuthState(authDir)
+    const { state, saveCreds: rawSaveCreds } = authStateResult
+    const saveCreds = () => {
+      const pending = Promise.resolve().then(() => rawSaveCreds())
+      if (_authMode === 'sessionFiles') {
+        pending
+          .then(() => {
+            _cachedAuthCreds = state.creds
+          })
+          .catch((err) => {
+            momai.log(`[whatsapp] ERROR: failed to save encrypted credentials: ${err?.message || err}`)
+          })
+      }
+      return pending
+    }
 
     // Setup logger with pino or fallback, redirecting warning/error events to momai.log
     let logger
@@ -3070,9 +3575,8 @@ async function connect() {
               const rawDetail =
                 parsed.err?.message ||
                 parsed.error?.message ||
-                parsed.err?.stack ||
-                parsed.error?.stack ||
                 (typeof parsed.error === 'string' ? parsed.error : '') ||
+                (typeof parsed.err === 'string' ? parsed.err : '') ||
                 ''
               const msgText = parsed.msg || ''
               // 'init queries (Timed Out)' is benign post-open noise (fetchProps /
@@ -3110,8 +3614,6 @@ async function connect() {
             const warnRaw =
               obj?.err?.message ||
               obj?.error?.message ||
-              obj?.err?.stack ||
-              obj?.error?.stack ||
               (typeof obj?.error === 'string' ? obj?.error : '') ||
               ''
             if (typeof _isBenignBaileysLog === 'function' && _isBenignBaileysLog(warnText, warnRaw)) {
@@ -3122,7 +3624,7 @@ async function connect() {
             if (!_shouldLogStreamError(warnText)) {
               return
             }
-            momai.log(`[Baileys:WARN] ${msg || JSON.stringify(obj)}${warnDetail ? ' (' + warnDetail + ')' : ''}`)
+            momai.log(`[Baileys:WARN] ${msg || warnText || 'event'}${warnDetail ? ' (' + warnDetail + ')' : ''}`)
             handleLogEvent(obj, msg)
           },
           error: (obj, msg) => {
@@ -3130,8 +3632,6 @@ async function connect() {
             const rawDetail =
               obj?.err?.message ||
               obj?.error?.message ||
-              obj?.err?.stack ||
-              obj?.error?.stack ||
               (typeof obj?.error === 'string' ? obj?.error : '') ||
               ''
             if (typeof _isBenignBaileysLog === 'function' && _isBenignBaileysLog(msgText, rawDetail)) {
@@ -3145,9 +3645,9 @@ async function connect() {
             const jid = obj?.key?.remoteJid
             if (_shouldLogDecryptError(msgText, rawDetail, jid)) {
               const keyMeta = obj?.key
-                ? ` [remoteJid=${obj.key.remoteJid || 'unknown'}${obj.key.participant ? ` participant=${obj.key.participant}` : ''} fromMe=${Boolean(obj.key.fromMe)}${obj.key.id ? ` id=${obj.key.id}` : ''}]`
+                ? ` [remoteJid=${_redactJidForLog(obj.key.remoteJid || 'unknown')}${obj.key.participant ? ` participant=${_redactJidForLog(obj.key.participant)}` : ''} fromMe=${Boolean(obj.key.fromMe)}${obj.key.id ? ` id=${_redactIdentifier(obj.key.id)}` : ''}]`
                 : ''
-              momai.log(`[Baileys:ERROR] ${msg || JSON.stringify(obj)}${detail ? ' (' + detail + ')' : ''}${keyMeta}`)
+              momai.log(`[Baileys:ERROR] ${msg || 'event'}${detail ? ' (' + detail + ')' : ''}${keyMeta}`)
             }
             handleLogEvent(obj, msg)
           },
@@ -3222,7 +3722,9 @@ async function connect() {
     })
 
     sock.ev.on('creds.update', () => {
-      saveCreds()
+      Promise.resolve(saveCreds()).catch((err) =>
+        momai.log(`[whatsapp] ERROR: creds.update save failed: ${err?.message || err}`)
+      )
       _scheduleReEncrypt()
     })
 
@@ -3311,13 +3813,13 @@ async function connect() {
           }
         }
 
-        // Baileys has loaded creds.json and is running. Write a best-effort
-        // encrypted backup (creds.json.enc). The plain creds.json is KEPT: it is
-        // Baileys' working copy, and the session must survive restarts even when
-        // safeStorage is unavailable or the ciphertext turns out corrupt.
-        reEncryptCredsAfterBaileys(authDir).catch((err) =>
-          momai.log(`post-connect re-encrypt failed: ${err.message}`)
-        )
+        // Baileys has loaded credentials. Only the legacy fallback needs a
+        // best-effort encrypted backup; sessionFiles is already encrypted.
+        if (_authMode !== 'sessionFiles') {
+          reEncryptCredsAfterBaileys(authDir).catch((err) =>
+            momai.log(`post-connect re-encrypt failed: ${err.message}`)
+          )
+        }
 
         // Detect phone number and load per-phone whitelist
         try {
@@ -3325,31 +3827,26 @@ async function connect() {
             .split(':')[0]
             .replace(/\D/g, '')
           if (phone && phone !== _currentPhone) {
+            const switchingAccount = Boolean(_currentPhone)
+            if (switchingAccount) _clearAccountScopedMemory()
             _currentPhone = phone
 
             const dc = await momai.storage.get(_getDisabledContactsKey())
             if (dc) {
               disabledContacts = dc
-            } else if (disabledContacts && disabledContacts.length > 0) {
-              await momai.storage.set(_getDisabledContactsKey(), disabledContacts)
             } else {
               disabledContacts = []
             }
 
             const pn = await momai.storage.get(_getContactNamesKey())
-            if (pn && Object.keys(pn).length > 0) {
-              contactNames = { ...pn, ...contactNames }
-              await momai.storage.set(_getContactNamesKey(), contactNames)
-            } else if (contactNames && Object.keys(contactNames).length > 0) {
-              await momai.storage.set(_getContactNamesKey(), contactNames)
-            }
+            contactNames = pn && typeof pn === 'object' ? pn : {}
 
             const wc = await _loadContacts(momai, {
               sources: [
-                { key: _getWaContactsKey(), phone: _currentPhone || null },
-                { key: WA_CONTACTS_KEY, phone: null }
+                { key: _getWaContactsKey(), phone: _currentPhone },
+                { key: WA_CONTACTS_KEY, phone: _currentPhone }
               ],
-              phone: _currentPhone || null
+              phone: _currentPhone
             })
             if (Object.keys(wc).length > 0) {
               waContacts = { ...wc, ...waContacts }
@@ -3366,8 +3863,6 @@ async function connect() {
           if (phone && !chatHistory.length) {
             await loadChatHistory()
           }
-          await _loadPresenceCache()
-          await _loadWaPrivacySettings()
           populateContactsFromChatHistory()
           fetchAndStoreGroups().catch(() => { })
           // Retry único: se o fetch de grupos inicial falhou ou veio vazio,
@@ -3412,7 +3907,7 @@ async function connect() {
         // Only persist encrypted creds backup when a paired session exists;
         // otherwise an abandoned QR attempt would leave creds.json.enc on disk
         // and trigger auto-connect on the next boot.
-        if (hasSavedSession) {
+        if (hasSavedSession && _authMode !== 'sessionFiles') {
           reEncryptCredsAfterBaileys(authDir).catch((err) =>
             momai.log(`post-close re-encrypt failed: ${err.message}`)
           )
@@ -3451,15 +3946,8 @@ async function connect() {
           // so the user sees a QR without having to navigate to the page
           // (the UI's beginPairing() flow used to do this, but it raced
           // with the page load and wiped prematurely on every open).
-          momai.log('WhatsApp logged out — wiping stale auth dir for fresh re-pair')
-          try {
-            const fsSync = require('fs')
-            if (fsSync.existsSync(authDir)) {
-              fsSync.rmSync(authDir, { recursive: true, force: true })
-            }
-          } catch (err) {
-            momai.log(`logged-out wipe failed: ${err.message}`)
-          }
+          momai.log('WhatsApp logged out - wiping stale auth storage for fresh re-pair')
+          await _clearAuthStorage(authDir)
           // Drop the dead session from memory too (contacts, history, socket):
           // otherwise get_stats keeps reporting stale credentials and the UI
           // shows the old contact list while the new QR waits to be scanned.
@@ -3484,24 +3972,6 @@ async function connect() {
 
       if (syncedContacts?.length) {
         momai.log(`History sync: received ${syncedContacts.length} contacts`)
-        await _forEachYield(syncedContacts, (c) => {
-          if (c.id) receivedJids.add(c.id)
-        })
-
-        // Pré-computa o índice verifiedName→jid UMA vez por lote. Antes, cada
-        // contato @lid fazia Object.values(waContacts).find() — O(n²) com
-        // ~950 LIDs × ~1448 contatos (~1,4M de comparações por lote), e ainda
-        // logava cada LID (centenas de writes síncronos que bloqueiam o event
-        // loop). O worker ficava dezenas de segundos sem processar comandos
-        // (send_message pendurava e o overlay travava).
-        const byVerifiedName = new Map()
-        await _forEachYield(Object.values<any>(waContacts), (existing) => {
-          if (existing.verifiedName) {
-            if (!byVerifiedName.has(existing.verifiedName)) {
-              byVerifiedName.set(existing.verifiedName, existing)
-            }
-          }
-        })
 
         // Processa o lote em chunks com yield do event loop: sem isso o worker
         // fica "dezenas de segundos" sem processar comandos IPC (send_message
@@ -3509,22 +3979,10 @@ async function connect() {
         await _forEachYield(syncedContacts, (c) => {
           if (!c.id) return
 
-          // For @lid contacts, try to resolve to a standard JID or associate with existing contact
+          // LID entries from sync never create identity bindings heuristically;
+          // only server-provided mappings (contact.lid / phoneNumberShare) link.
           if (c.id.endsWith('@lid')) {
             lidCount++
-            const existingMatch =
-              byVerifiedName.get(c.verifiedName) ||
-              Object.values<any>(waContacts).find(
-                (ex) =>
-                  ex.id &&
-                  ex.id.endsWith('@s.whatsapp.net') &&
-                  ((c.name && ex.name === c.name) || (c.notify && ex.notify === c.notify))
-              )
-            if (existingMatch) {
-              existingMatch.lid = c.id
-              if (c.verifiedName) existingMatch.verifiedName = c.verifiedName
-              if (c.name) existingMatch.name = c.name
-            }
             return
           }
 
@@ -3559,7 +4017,6 @@ async function connect() {
         momai.log(`History sync: received ${syncedChats.length} chats`)
         await _forEachYield(syncedChats, (c) => {
           if (!c.id) return
-          receivedJids.add(c.id)
           if (c.id.endsWith('@g.us')) return
           const phone = c.id.split('@')[0].replace(/\D/g, '')
           if (!phone) return
@@ -3586,7 +4043,6 @@ async function connect() {
         await _forEachYield(syncedMessages, (m) => {
           const jid = m.key?.remoteJid
           if (!jid || jid.endsWith('@g.us')) return
-          receivedJids.add(jid)
           const phone = jid.split('@')[0].replace(/\D/g, '')
           if (!phone) return
           const pushName = _isUsableDisplayName(m.pushName) ? String(m.pushName).trim() : null
@@ -3624,37 +4080,12 @@ async function connect() {
 
     sock.ev.on('contacts.upsert', async (contacts) => {
       let updated = 0
-      // Índice verifiedName→contato padrão (UMA vez por lote). Antes, cada
-      // contato @lid fazia Object.values(waContacts).find() — O(n²) e bloqueava
-      // o event loop com lote grande de LIDs durante o sync.
-      const byVerifiedName = new Map()
-      for (const existing of Object.values<any>(waContacts)) {
-        if (existing.id && !existing.id.endsWith('@lid') && existing.verifiedName) {
-          if (!byVerifiedName.has(existing.verifiedName)) {
-            byVerifiedName.set(existing.verifiedName, existing)
-          }
-        }
-      }
       await _forEachYield(contacts, (c) => {
-        if (c.id) receivedJids.add(c.id)
         if (!c.id) return
 
-        if (c.id.endsWith('@lid')) {
-          const existingMatch =
-            byVerifiedName.get(c.verifiedName) ||
-            Object.values<any>(waContacts).find(
-              (ex) =>
-                ex.id &&
-                ex.id.endsWith('@s.whatsapp.net') &&
-                ((c.name && ex.name === c.name) || (c.notify && ex.notify === c.notify))
-            )
-          if (existingMatch) {
-            existingMatch.lid = c.id
-            if (c.verifiedName) existingMatch.verifiedName = c.verifiedName
-            if (_isUsableDisplayName(c.name)) existingMatch.name = String(c.name).trim()
-          }
-          return
-        }
+        // @lid heuristic matching by name/notify/verifiedName is forbidden:
+        // identity links come only from server-provided contact.lid.
+        if (c.id.endsWith('@lid')) return
 
         const phone = c.id.split('@')[0].replace(/\D/g, '')
         if (!phone) return
@@ -3670,13 +4101,27 @@ async function connect() {
           notify: nextNotify || waContacts[c.id]?.notify || null,
           verifiedName: nextVerified || waContacts[c.id]?.verifiedName || null,
           phone,
-          lid: c.lid || waContacts[c.id]?.lid || null
+          lid: c.lid || waContacts[c.id]?.lid || null,
+          // Address-book provenance: only contacts.upsert marks a contact for
+          // presence "Meus contatos" classification.
+          addressBook: true
         }
         updated++
       })
       if (updated > 0) {
         _scheduleWaContactsPersist()
         _notifyContactsUpdated()
+      }
+    })
+
+    sock.ev.on('chats.phoneNumberShare', ({ lid, jid } = {} as any) => {
+      try {
+        if (_linkServerLidMapping(lid, jid)) {
+          _scheduleWaContactsPersist()
+          _notifyContactsUpdated()
+        }
+      } catch (err: any) {
+        momai.log(`[whatsapp] phoneNumberShare link failed: ${err?.message || err}`)
       }
     })
 
@@ -3689,7 +4134,6 @@ async function connect() {
         if (existing.lid) byLid.set(existing.lid, existing)
       }
       await _forEachYield(updates, (u) => {
-        if (u.id) receivedJids.add(u.id)
         if (!u.id) return
 
         let target = waContacts[u.id]
@@ -3808,7 +4252,7 @@ async function handleMessagesUpdate(updates: any[]) {
     }
 
     const jid = target?.jid || item?.key?.remoteJid || null
-    momai.log(`[whatsapp] message_status (update): id=${id} status=${validStatus} jid=${jid}`)
+    momai.log(`[whatsapp] message_status (update): id=${_redactIdentifier(id)} status=${validStatus} jid=${_redactJidForLog(jid)}`)
     momai.sendEvent('message_status', {
       id,
       jid,
@@ -3840,7 +4284,7 @@ async function handleMessageReceiptUpdate(receiptUpdates: any[]) {
     }
 
     const jid = target?.jid || item?.key?.remoteJid || null
-    momai.log(`[whatsapp] message_status (receipt): id=${id} status=${newStatus} jid=${jid}`)
+    momai.log(`[whatsapp] message_status (receipt): id=${_redactIdentifier(id)} status=${newStatus} jid=${_redactJidForLog(jid)}`)
     momai.sendEvent('message_status', {
       id,
       jid,
@@ -3855,6 +4299,7 @@ async function handleMessageReceiptUpdate(receiptUpdates: any[]) {
 async function handleMessagesUpsert({ messages, type }) {
   const isHistoryAppend = type && type !== 'notify'
   for (const msg of messages) {
+    try {
     const messageId = msg.key?.id ? String(msg.key.id) : null
     const stubType = (msg as any).messageStubType
     if (stubType === 2 || stubType === 'CIPHERTEXT') {
@@ -3933,13 +4378,10 @@ async function handleMessagesUpsert({ messages, type }) {
     if (!isConversation && !isSticker && !isGif && !isAudio && !isImage && !isDocument && !isVideo) continue
 
     const isFromMe = msg.key.fromMe
+    const privacyMeta = _classifyMessagePrivacy(rawMsg)
+    const isViewOnce = privacyMeta.isViewOnce
+    const isEphemeral = privacyMeta.isEphemeral
     let text = ''
-    let audioFilename = null
-    let stickerFilename = null
-    let imageFilename = null
-    let documentFilename = null
-    let documentName = null
-    let videoFilename = null
     if (isConversation) {
       text = innerMsg.conversation || innerMsg.extendedTextMessage?.text || ''
     } else if (isImage) {
@@ -3947,37 +4389,30 @@ async function handleMessagesUpsert({ messages, type }) {
         typeof _getImageNotificationText === 'function'
           ? _getImageNotificationText(innerMsg)
           : innerMsg.imageMessage?.caption || '📷 Foto'
-      imageFilename = await saveIncomingImage(msg)
     } else if (isDocument) {
       text =
         typeof _getDocumentNotificationText === 'function'
           ? _getDocumentNotificationText(innerMsg)
           : innerMsg.documentMessage?.caption || innerMsg.documentMessage?.fileName || '📄 Documento'
-      const saved = await saveIncomingDocument(msg)
-      documentFilename = saved?.filename || null
-      documentName = saved?.displayName || null
     } else if (isVideo) {
       text =
         typeof _getVideoNotificationText === 'function'
           ? _getVideoNotificationText(innerMsg)
           : innerMsg.videoMessage?.caption || '🎥 Vídeo'
-      videoFilename = await saveIncomingVideo(msg)
     } else if (isSticker) {
       text = '[Sticker]'
-      stickerFilename = await saveIncomingSticker(msg)
     } else if (isGif) {
       text =
         typeof _getGifNotificationText === 'function'
           ? _getGifNotificationText(innerMsg)
           : innerMsg.videoMessage?.caption || '[GIF]'
-      videoFilename = await saveIncomingVideo(msg)
     } else if (isAudio) {
       text = '🎙️ Áudio'
-      audioFilename = await saveIncomingAudio(msg)
     }
 
     if (!text) continue
 
+    // Cheap discard gates run before any media download.
     const remoteJid = msg.key.remoteJid
     if (!remoteJid) continue
     const isStatusMessage =
@@ -4001,28 +4436,6 @@ async function handleMessagesUpsert({ messages, type }) {
     const senderJid = resolveMessageSenderJid(remoteJid, msg.key.participant)
     if (!senderJid) continue
 
-    // Self-healing LID association for incoming messages
-    const lidJid = remoteJid.endsWith('@lid')
-      ? remoteJid
-      : senderJid.endsWith('@lid')
-        ? senderJid
-        : null
-    if (lidJid) {
-      const hasLidMapping = Object.values<any>(waContacts).some((c) => c.lid === lidJid)
-      if (!hasLidMapping && msg.pushName) {
-        const match = Object.values<any>(waContacts).find(
-          (c) => !c.id.endsWith('@lid') && (c.notify === msg.pushName || c.name === msg.pushName)
-        )
-        if (match) {
-          waContacts[match.id].lid = lidJid
-          _scheduleWaContactsPersist()
-          momai.log(
-            `Self-healed JID mapping: associated LID ${lidJid} with standard JID ${match.id} via pushName "${msg.pushName}"`
-          )
-        }
-      }
-    }
-
     // Now resolve standard JID for lookups
     const resolvedSenderJid = resolveStandardJid(senderJid) || senderJid
     const messageTs = toUnixTimestamp(msg.messageTimestamp, Math.floor(Date.now() / 1000))
@@ -4042,7 +4455,6 @@ async function handleMessagesUpsert({ messages, type }) {
     if (isDeleted || nameDeleted) {
       continue
     }
-
 
     // Ensure group/contact exists in waContacts
     if (isGroup) {
@@ -4079,6 +4491,64 @@ async function handleMessagesUpsert({ messages, type }) {
       ) {
         waContacts[storeJid].lid = remoteJid
         _scheduleWaContactsPersist()
+      }
+    }
+
+    // Download gates mirror the notification/live gates so suppressed,
+    // backlog and disabled-contact media is never fetched.
+    const _stdRemote = resolveStandardJid(remoteJid)
+    const _myJidRaw = sock?.user?.id || sock?.authState?.creds?.me?.id
+    const _myJidStd = resolveStandardJid(_myJidRaw)
+    const _myLidRaw = sock?.user?.lid || sock?.authState?.creds?.me?.lid
+    const _myLidStd =
+      _myLidRaw?.includes(':') && _myLidRaw?.includes('@')
+        ? _myLidRaw.split('@')[0].split(':')[0] + '@' + _myLidRaw.split('@')[1]
+        : _myLidRaw
+    const _isNoteToSelf =
+      isFromMe &&
+      !isGroup &&
+      (remoteJid === _myJidRaw ||
+        remoteJid === _myLidRaw ||
+        remoteJid === _myLidStd ||
+        _stdRemote === _myJidStd)
+    const _isOld = toUnixTimestamp(msg.messageTimestamp) > 0 && toUnixTimestamp(msg.messageTimestamp) < workerStartTime
+    const _isBacklog = messageTs < lastConnectAtSec
+    const _senderDisabled = _isContactDisabled(resolvedSenderJid)
+    const _remoteDisabled = _isContactDisabled(remoteJid)
+    const _shouldNotify =
+      !isHistoryAppend &&
+      !notificationsDisabled &&
+      !_isOld &&
+      ((!isFromMe && !_senderDisabled && !_remoteDisabled) || _isNoteToSelf)
+    const _shouldOverlay = _shouldNotify && !_isBacklog
+    const _shouldEmitLive =
+      !isHistoryAppend && !_isOld && !isFromMe && !_senderDisabled && !_remoteDisabled
+    const shouldDownloadIncomingMedia =
+      !isViewOnce && !isEphemeral && (_shouldOverlay || _shouldEmitLive)
+
+    // Downloads happen only after all discard gates. View-once/ephemeral
+    // payloads are never downloaded or persisted as ordinary media.
+    let audioFilename = null
+    let stickerFilename = null
+    let imageFilename = null
+    let documentFilename = null
+    let documentName = null
+    let videoFilename = null
+    if (shouldDownloadIncomingMedia) {
+      if (isImage) {
+        imageFilename = await saveIncomingImage(msg)
+      } else if (isDocument) {
+        const saved = await saveIncomingDocument(msg)
+        documentFilename = saved?.filename || null
+        documentName = saved?.displayName || null
+      } else if (isVideo) {
+        videoFilename = await saveIncomingVideo(msg)
+      } else if (isSticker) {
+        stickerFilename = await saveIncomingSticker(msg)
+      } else if (isGif) {
+        videoFilename = await saveIncomingVideo(msg)
+      } else if (isAudio) {
+        audioFilename = await saveIncomingAudio(msg)
       }
     }
 
@@ -4252,17 +4722,23 @@ async function handleMessagesUpsert({ messages, type }) {
       status: (msg.status !== undefined && msg.status !== null) ? msg.status : (isFromMe ? 2 : undefined),
       isGroup,
       groupName: resGroupName,
+      ...(isViewOnce ? { viewOnce: true } : {}),
+      ...(isEphemeral
+        ? { ephemeral: true, ephemeralExpiration: privacyMeta.ephemeralExpiration || undefined }
+        : {}),
       forceUpdateNames: true
     })
     chatHistory.unshift(historyEntry)
-    _trackHistoryMessage(momai, historyEntry, _currentPhone).catch(() => { })
+    if (_shouldPersistHistoryEntry(historyEntry)) {
+      _trackHistoryMessage(momai, historyEntry, _currentPhone).catch(() => { })
+    }
     if (chatHistory.length > MAX_HISTORY) chatHistory.pop()
     totalMessages++
     schedulePersistChatHistory()
     if (isFromMe && replyJid) {
       removeUnreadBadge(replyJid).catch(() => { })
     }
-    momai.log(`Message tracked: from=${displayName} total=${totalMessages}`)
+    momai.log(`Message tracked: from=${_redactIdentifier(displayName)} total=${totalMessages}`)
     if (isFromMe && !isHistoryAppend) {
       const recipientStd = resolveStandardJid(remoteJid) || remoteJid
       const recipientLid =
@@ -4351,7 +4827,7 @@ async function handleMessagesUpsert({ messages, type }) {
       // Chat com overlay aberto está sendo visto ao vivo: sem bolinha/NOVA.
       const seenLive = _isHistoryOverlayOpenFor(historyOverlayPresence, replyJid, Date.now(), _HISTORY_OVERLAY_PRESENCE_TTL_MS)
       if (seenLive) {
-        momai.log(`[notif-debug] Skipping unread badge (chat open in overlay): ${replyJid}`)
+        momai.log(`[notif-debug] Skipping unread badge (chat open in overlay): ${_redactJidForLog(replyJid)}`)
       } else {
         await addUnreadBadge(replyJid)
       }
@@ -4368,7 +4844,7 @@ async function handleMessagesUpsert({ messages, type }) {
       overlayKey === lastOverlayKey &&
       nowMs - lastOverlayAt < 15000
     if (isDuplicateOverlay) {
-      momai.log(`[notif-debug] Suppressing duplicate overlay for: ${replyJid}`)
+      momai.log(`[notif-debug] Suppressing duplicate overlay for: ${_redactJidForLog(replyJid)}`)
     } else if (shouldOverlay || shouldEmitLive) {
       lastOverlayKey = overlayKey
       lastOverlayAt = nowMs
@@ -4387,10 +4863,10 @@ async function handleMessagesUpsert({ messages, type }) {
           isMeAdmin = !!(meParticipant?.admin || meParticipant?.isSuperAdmin)
 
           if (isMeAdmin) {
-            momai.log(`Verified: Current user is ADMIN in group ${resGroupName || remoteJid}`)
+            momai.log(`Verified: Current user is ADMIN in group ${_redactJidForLog(remoteJid)}`)
           }
         } else {
-          momai.log(`Warning: Could not verify admin status for group ${remoteJid} (meId=${meId})`)
+          momai.log(`Warning: Could not verify admin status for group ${_redactJidForLog(remoteJid)}`)
         }
       }
 
@@ -4401,16 +4877,16 @@ async function handleMessagesUpsert({ messages, type }) {
       const suppressNotification = isAnyHistoryOverlayOpen()
       if (suppressNotification) {
         momai.log(
-          `[notif-debug] Skipping whatsapp_notification overlay (history overlay open): contact=${finalDisplayName} isGroup=${!!isGroup}`
+          `[notif-debug] Skipping whatsapp_notification overlay (history overlay open): contact=${_redactIdentifier(finalDisplayName)} isGroup=${!!isGroup}`
         )
       } else {
         momai.log(
-          `[notif-debug] Sending whatsapp_notification event: contact=${finalDisplayName} isGroup=${!!isGroup} isNoteToSelf=${isNoteToSelf} isStatus=${isStatusMessage}`
+          `[notif-debug] Sending whatsapp_notification event: contact=${_redactIdentifier(finalDisplayName)} isGroup=${!!isGroup} isNoteToSelf=${isNoteToSelf} isStatus=${isStatusMessage}`
         )
       }
       // For self-messages, use the user's own JID (not the corrupted LID-resolved one)
       const notifContactJid = isNoteToSelf ? myJidStandardized || replyJid : replyJid
-      momai.log(`[audio-debug] whatsapp_notification audioFilename=${audioFilename} isGroup=${isGroup} contact=${finalDisplayName}`)
+      momai.log(`[audio-debug] whatsapp_notification audio=${audioFilename ? 'yes' : 'no'} isGroup=${isGroup} contact=${_redactIdentifier(finalDisplayName)}`)
       // Suprimido quando há overlay de contatos aberto: badge + histórico
       // continuam, só não abre novo overlay. O `whatsapp_message` ao vivo é
       // emitido fora deste bloco, independente do popup.
@@ -4445,6 +4921,8 @@ async function handleMessagesUpsert({ messages, type }) {
           } : undefined,
           isStatus: isStatusMessage,
           statusContext,
+          ...(isViewOnce ? { viewOnce: true } : {}),
+          ...(isEphemeral ? { ephemeral: true, ephemeralExpiration: privacyMeta.ephemeralExpiration || undefined } : {}),
           groupName: isGroup ? resGroupName : undefined,
           isAdminsOnly: !!groupAnnounce && !isMeAdmin
         })
@@ -4480,6 +4958,8 @@ async function handleMessagesUpsert({ messages, type }) {
             isGroup: !!isGroup,
             isStatus: isStatusMessage,
             statusContext,
+            ...(isViewOnce ? { viewOnce: true } : {}),
+            ...(isEphemeral ? { ephemeral: true, ephemeralExpiration: privacyMeta.ephemeralExpiration || undefined } : {}),
             groupName: isGroup ? resGroupName : undefined,
             defaultContact: defaultContact || undefined
           })
@@ -4488,12 +4968,19 @@ async function handleMessagesUpsert({ messages, type }) {
         }
       }, 500)
     }
+    } catch (msgErr: any) {
+      momai.log(
+        `messages.upsert: failed to process message ${_redactIdentifier(msg?.key?.id || '')}: ${msgErr?.message || msgErr}`
+      )
+    }
   }
 }
 
 async function handleIncomingCalls(calls) {
   for (const call of calls) {
-    momai.log(`[call-debug] Call received: id=${call.id} status=${call.status} from=${call.from} isGroup=${call.isGroup}`)
+    momai.log(
+      `[call-debug] Call received: id=${_redactIdentifier(call.id)} status=${call.status} from=${_redactJidForLog(call.from)} isGroup=${call.isGroup}`
+    )
     if (call.status === 'offer' && !notificationsDisabled) {
       const callerJid = call.from
       const isGroup = !!call.isGroup
@@ -4506,7 +4993,7 @@ async function handleIncomingCalls(calls) {
       const groupName = isGroup && groupJid ? resolveContactName(groupJid) || 'Grupo' : null
       const finalDisplayName = isGroup ? groupName : displayName
 
-      momai.log(`[call-debug] Sending call notification for: ${finalDisplayName}`)
+      momai.log(`[call-debug] Sending call notification for: ${_redactIdentifier(finalDisplayName)}`)
 
       await addUnreadBadge(targetJid)
       momai.sendEvent('whatsapp_notification', {
@@ -4527,6 +5014,7 @@ async function handleIncomingCalls(calls) {
 }
 
 async function saveIncomingAudio(msg) {
+  if (_classifyMessagePrivacy(msg?.message).isViewOnce || _classifyMessagePrivacy(msg?.message).isEphemeral) return null
   try {
     const audioMessage = msg.message?.audioMessage
     if (!audioMessage) return null
@@ -4576,6 +5064,7 @@ async function saveIncomingAudio(msg) {
 }
 
 async function saveIncomingSticker(msg) {
+  if (_classifyMessagePrivacy(msg?.message).isViewOnce || _classifyMessagePrivacy(msg?.message).isEphemeral) return null
   try {
     const rawMsg = msg.message
     const innerMsg =
@@ -4647,6 +5136,7 @@ const failedImageDecryptIds = new Set<string>()
 const MAX_FAILED_IMAGE_DECRYPT_IDS = 500
 
 async function saveIncomingImage(msg) {
+  if (_classifyMessagePrivacy(msg?.message).isViewOnce || _classifyMessagePrivacy(msg?.message).isEphemeral) return null
   const msgId = String(msg?.key?.id || '').trim()
   if (msgId && failedImageDecryptIds.has(msgId)) {
     return null
@@ -4733,6 +5223,7 @@ async function saveIncomingImage(msg) {
 }
 
 async function saveIncomingDocument(msg) {
+  if (_classifyMessagePrivacy(msg?.message).isViewOnce || _classifyMessagePrivacy(msg?.message).isEphemeral) return null
   try {
     const rawMsg = msg.message
     const innerMsg =
@@ -4809,6 +5300,7 @@ async function saveIncomingDocument(msg) {
  * (they ride on videoMessage with gifPlayback and keep their own branch).
  */
 async function saveIncomingVideo(msg) {
+  if (_classifyMessagePrivacy(msg?.message).isViewOnce || _classifyMessagePrivacy(msg?.message).isEphemeral) return null
   try {
     const rawMsg = msg.message
     const innerMsg =
@@ -4926,7 +5418,11 @@ function resolveJidForSending(contact) {
     contactNames,
     resolveDisplayName: _resolveWaContactDisplayName
   })
-  if (contact) momai.log(`[resolveJidForSending] Input contact="${contact}" -> "${resolved}"`)
+  if (contact) {
+    momai.log(
+      `[resolveJidForSending] input=${_redactIdentifier(contact)} output=${_redactJidForLog(resolved)}`
+    )
+  }
   return resolved
 }
 
@@ -5015,9 +5511,9 @@ async function sendMessage(
   }
   stage(
     'enter',
-    `to="${contact}" msg="${(message || '').substring(0, 40)}" image=${image ? 'yes' : 'no'} sticker=${sticker ? 'yes' : 'no'} gif=${gif ? 'yes' : 'no'} document=${document ? 'yes' : 'no'} quoted=${quoted ? 'yes' : 'no'} connected=${connected}`
+    `to=${_redactIdentifier(contact)} msgChars=${String(message || '').length} image=${image ? 'yes' : 'no'} sticker=${sticker ? 'yes' : 'no'} gif=${gif ? 'yes' : 'no'} document=${document ? 'yes' : 'no'} quoted=${quoted ? 'yes' : 'no'} connected=${connected}`
   )
-  console.log(`[PERF] sendMessage START contact=${contact}`)
+  _debugLog(`[PERF] sendMessage START contact=${_redactIdentifier(contact)}`)
 
   if (
     sticker &&
@@ -5063,10 +5559,10 @@ async function sendMessage(
   const MAX_RESOLVE_RETRIES = 3
   let jid = null
   const resolveStart = Date.now()
-  console.log(`[PERF] sendMessage RESOLVE_JID_START contact=${contact} time=${Date.now() - t0}ms`)
+  _debugLog(`[PERF] sendMessage RESOLVE_JID_START contact=${_redactIdentifier(contact)} time=${Date.now() - t0}ms`)
   for (let attempt = 1; attempt <= MAX_RESOLVE_RETRIES; attempt++) {
     jid = resolveJidForSending(contact)
-    console.log(`[PERF] sendMessage RESOLVE_JID attempt=${attempt} contact="${contact}" -> "${jid}" time=${Date.now() - t0}ms`)
+    _debugLog(`[PERF] sendMessage RESOLVE_JID attempt=${attempt} contact=${_redactIdentifier(contact)} -> ${_redactJidForLog(jid)} time=${Date.now() - t0}ms`)
     if (jid && jid.includes('@')) break
 
     // Nome cru (sem '@'): pode ser nome de GRUPO ainda não sincronizado. Busca
@@ -5076,20 +5572,22 @@ async function sendMessage(
       const groupJid = await findGroupJidByDisplayName(contact)
       if (groupJid) {
         jid = groupJid
-        momai.log(`sendMessage: resolved group by name "${contact}" -> ${jid}`)
+        momai.log(
+          `sendMessage: resolved group by name ${_redactIdentifier(contact)} -> ${_redactJidForLog(jid)}`
+        )
         break
       }
     }
 
     if (attempt < MAX_RESOLVE_RETRIES) {
       momai.log(
-        `sendMessage: destino "${contact}" ainda não resolvido (tentativa ${attempt}/${MAX_RESOLVE_RETRIES}); ` +
+        `sendMessage: destino ${_redactIdentifier(contact)} ainda não resolvido (tentativa ${attempt}/${MAX_RESOLVE_RETRIES}); ` +
         `aguardando sync de contatos...`
       )
       await new Promise((r) => setTimeout(r, attempt * 1500))
     }
   }
-  console.log(`[PERF] sendMessage RESOLVE_JID_DONE contact="${contact}" -> "${jid}" total=${Date.now() - resolveStart}ms time=${Date.now() - t0}ms`)
+  _debugLog(`[PERF] sendMessage RESOLVE_JID_DONE contact=${_redactIdentifier(contact)} -> ${_redactJidForLog(jid)} total=${Date.now() - resolveStart}ms time=${Date.now() - t0}ms`)
 
   if (!jid) {
     throw new Error(`Invalid contact: "${contact}"`)
@@ -5104,11 +5602,11 @@ async function sendMessage(
   }
 
   const isGroup = jid.endsWith('@g.us')
-  stage('jid', `contact="${contact}" -> "${jid}" group=${isGroup}`)
+  stage('jid', `contact=${_redactIdentifier(contact)} -> ${_redactJidForLog(jid)} group=${isGroup}`)
   momai.log(
-    `sendMessage: contact="${contact}" resolved_jid="${jid}" group=${isGroup} msg="${(message || '').substring(0, 40)}" image=${image ? 'yes' : 'no'}`
+    `sendMessage: contact=${_redactIdentifier(contact)} resolved=${_redactJidForLog(jid)} group=${isGroup} msgChars=${String(message || '').length} image=${image ? 'yes' : 'no'}`
   )
-  console.log(`[PERF] sendMessage RESOLVED_JID jid=${jid} time=${Date.now() - t0}ms`)
+  _debugLog(`[PERF] sendMessage RESOLVED_JID jid=${_redactJidForLog(jid)} time=${Date.now() - t0}ms`)
 
   // Captura o socket ativo. `sock` pode ser nulo/substituído por uma reconexão
   // no meio do fluxo (race com `sock = null` no connect()); re-checar evita
@@ -5125,28 +5623,28 @@ async function sendMessage(
   if (current.ws && typeof current.ws.isOpen === 'boolean' && !current.ws.isOpen) {
     const waitMs = 15000
     const wsWaitStart = Date.now()
-    console.log(`[PERF] sendMessage WS_WAIT_START jid=${jid} wsOpen=${wsOpen} time=${Date.now() - t0}ms`)
-    momai.log(`[whatsapp] WebSocket closed; waiting for reconnect before sending to ${jid}`)
+    _debugLog(`[PERF] sendMessage WS_WAIT_START jid=${_redactJidForLog(jid)} wsOpen=${wsOpen} time=${Date.now() - t0}ms`)
+    momai.log(`[whatsapp] WebSocket closed; waiting for reconnect before sending to ${_redactJidForLog(jid)}`)
     stage('ws_wait', `start wsOpen=${wsOpen}`)
     while (Date.now() - wsWaitStart < waitMs) {
       await new Promise((r) => setTimeout(r, 500))
       if (!sock) {
-        console.log(`[PERF] sendMessage WS_WAIT_ABORT jid=${jid} sock=null time=${Date.now() - t0}ms`)
+        _debugLog(`[PERF] sendMessage WS_WAIT_ABORT jid=${_redactJidForLog(jid)} sock=null time=${Date.now() - t0}ms`)
         throw new Error(`WhatsApp reconectando; tente novamente em instantes (destino: "${contact}")`)
       }
       if (sock.ws && sock.ws.isOpen) break
     }
     if (!sock || !sock.ws || !sock.ws.isOpen) {
-      console.log(`[PERF] sendMessage WS_WAIT_TIMEOUT jid=${jid} time=${Date.now() - t0}ms`)
+      _debugLog(`[PERF] sendMessage WS_WAIT_TIMEOUT jid=${_redactJidForLog(jid)} time=${Date.now() - t0}ms`)
       throw new Error(`WhatsApp reconectando; tente novamente em instantes (destino: "${contact}")`)
     }
-    console.log(`[PERF] sendMessage WS_WAIT_DONE jid=${jid} waited=${Date.now() - wsWaitStart}ms time=${Date.now() - t0}ms`)
+    _debugLog(`[PERF] sendMessage WS_WAIT_DONE jid=${_redactJidForLog(jid)} waited=${Date.now() - wsWaitStart}ms time=${Date.now() - t0}ms`)
     stage('ws_wait_done', `waited=${Date.now() - wsWaitStart}ms wsOpen=true`)
-    momai.log(`[whatsapp] WebSocket reconnected; proceeding with send to ${jid}`)
+    momai.log(`[whatsapp] WebSocket reconnected; proceeding with send to ${_redactJidForLog(jid)}`)
   } else {
     stage('ws_check', `wsOpen=${wsOpen} (no wait needed)`)
   }
-  console.log(`[PERF] sendMessage WS_CHECK wsOpen=${wsOpen} time=${Date.now() - t0}ms`)
+  _debugLog(`[PERF] sendMessage WS_CHECK wsOpen=${wsOpen} time=${Date.now() - t0}ms`)
 
   // Re-captura após a espera: se o socket foi trocado, usa o novo.
   current = sock
@@ -5175,10 +5673,10 @@ async function sendMessage(
     shouldCheck
   ) {
     const owaStart = Date.now()
-    console.log(`[PERF] sendMessage ON_WHATSAPP_START jid=${jid} time=${Date.now() - t0}ms`)
+    _debugLog(`[PERF] sendMessage ON_WHATSAPP_START jid=${_redactJidForLog(jid)} time=${Date.now() - t0}ms`)
     try {
       const result = await withTimeout(current.onWhatsApp(jid), 4000, 'onWhatsApp timeout')
-      console.log(`[PERF] sendMessage ON_WHATSAPP_RESULT jid=${jid} entries=${Array.isArray(result) ? result.length : 'null'} time=${Date.now() - t0}ms`)
+      _debugLog(`[PERF] sendMessage ON_WHATSAPP_RESULT jid=${_redactJidForLog(jid)} entries=${Array.isArray(result) ? result.length : 'null'} time=${Date.now() - t0}ms`)
       const jidDigits = jid.replace(/[^0-9]/g, '')
       const entries = Array.isArray(result) ? result : null
       if (entries) {
@@ -5211,19 +5709,21 @@ async function sendMessage(
         if (!entry && !anyLidEntry) {
           if (syncingContacts) {
             momai.log(
-              `sendMessage: onWhatsApp vazio para ${jid} durante sync de contatos — ` +
+              `sendMessage: onWhatsApp vazio para ${_redactJidForLog(jid)} durante sync de contatos - ` +
               `procedendo (contato pode ainda não estar carregado)`
             )
           } else {
-            throw new Error(`Número não registrado no WhatsApp: "${contact}"`)
+            throw new Error(`Número não registrado no WhatsApp: ${_redactIdentifier(contact)}`)
           }
         }
         if (entry?.jid && entry.jid !== jid) {
-          momai.log(`sendMessage: updating target JID from "${jid}" to canonical "${entry.jid}"`)
+          momai.log(
+            `sendMessage: updating target JID from ${_redactJidForLog(jid)} to canonical ${_redactJidForLog(entry.jid)}`
+          )
           jid = entry.jid
         } else if (!entry && anyLidEntry) {
           momai.log(
-            `sendMessage: onWhatsApp returned only LID(s) for ${jid} without local mapping — proceeding`
+            `sendMessage: onWhatsApp returned only LID(s) for ${_redactJidForLog(jid)} without local mapping - proceeding`
           )
         }
       }
@@ -5231,9 +5731,9 @@ async function sendMessage(
       if (err && err.message && err.message.includes('não registrado no WhatsApp')) {
         throw err
       }
-      momai.log(`sendMessage: onWhatsApp check failed for ${jid}: ${err.message} — proceeding`)
+      momai.log(`sendMessage: onWhatsApp check failed for ${_redactJidForLog(jid)}: ${err.message} - proceeding`)
     }
-    console.log(`[PERF] sendMessage ON_WHATSAPP_DONE jid=${jid} time=${Date.now() - t0}ms`)
+    _debugLog(`[PERF] sendMessage ON_WHATSAPP_DONE jid=${_redactJidForLog(jid)} time=${Date.now() - t0}ms`)
     stage('onWhatsApp', `done (took ${Date.now() - owaStart}ms)`)
   } else {
     stage(
@@ -5241,17 +5741,17 @@ async function sendMessage(
       `skipped (isGroup=${isGroup} isLid=${isLidJid} hasFn=${current && typeof current.onWhatsApp === 'function'} shouldCheck=${shouldCheck})`
     )
   }
-  console.log(`[PERF] sendMessage BEFORE_SEND time=${Date.now() - t0}ms`)
+  _debugLog(`[PERF] sendMessage BEFORE_SEND time=${Date.now() - t0}ms`)
 
   if (isGroup) {
     await prepareGroupForSend(jid)
   }
 
   if (content.image && Buffer.isBuffer(content.image)) {
-    momai.log(`sendMessage: media size = ${content.image.length} bytes (${jid})`)
+    momai.log(`sendMessage: media size = ${content.image.length} bytes (${_redactJidForLog(jid)})`)
   }
   if (content.document && Buffer.isBuffer(content.document)) {
-    momai.log(`sendMessage: document size = ${content.document.length} bytes (${content.fileName || 'unnamed'}, ${jid})`)
+    momai.log(`sendMessage: document size = ${content.document.length} bytes (${_redactJidForLog(jid)})`)
   }
 
   let finalQuoted = statusQuoted
@@ -5268,7 +5768,7 @@ async function sendMessage(
       // comum enquanto o overlay mostra o balão como resposta. Logar para
       // não repetir o diagnóstico silencioso.
       momai.log(
-        `sendMessage: quoted ignorado para "${contact}" (sem id/stanzaId) — enviando como mensagem comum`
+        `sendMessage: quoted ignorado para ${_redactIdentifier(contact)} (sem id/stanzaId) - enviando como mensagem comum`
       )
     }
   }
@@ -5279,13 +5779,13 @@ async function sendMessage(
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     const attemptStart = Date.now()
     try {
-      console.log(`[PERF] sendMessage Baileys START attempt=${attempt} jid=${jid}`)
+      _debugLog(`[PERF] sendMessage Baileys START attempt=${attempt} jid=${_redactJidForLog(jid)}`)
       const sent = await withTimeout(
         current.sendMessage(jid, content, finalQuoted ? { quoted: finalQuoted } : {}),
         15000,
         'send timeout'
       )
-      console.log(`[PERF] sendMessage Baileys END attempt=${attempt} took=${Date.now() - attemptStart}ms sent=${sent ? 'ok' : 'null'} keys=${sent && sent.key ? sent.key.id : 'n/a'}`)
+      _debugLog(`[PERF] sendMessage Baileys END attempt=${attempt} took=${Date.now() - attemptStart}ms sent=${sent ? 'ok' : 'null'} keys=${sent && sent.key ? sent.key.id : 'n/a'}`)
       stage(`send_ok`, `attempt=${attempt} sock.sendMessage took ${Date.now() - attemptStart}ms`)
       if (sent?.key?.id && sent?.message) {
         cacheMessage(sent.key, sent.message)
@@ -5303,7 +5803,7 @@ async function sendMessage(
       if (err && err.data !== undefined) {
         momai.log(`sendMessage error code/data: ${JSON.stringify(err.data)}`)
       }
-      if (err && err.stack) {
+      if (err && err.stack && _isDebugLoggingEnabled()) {
         momai.log(
           `sendMessage error stack: ${String(err.stack).split('\n').slice(0, 8).join(' → ')}`
         )
@@ -5430,7 +5930,7 @@ async function sendMessage(
   })
 
   stage('total', `sent to "${jid}" ok in ${Date.now() - t0}ms`)
-  console.log(`[PERF] sendMessage END OK time=${Date.now() - t0}ms`)
+  _debugLog(`[PERF] sendMessage END OK time=${Date.now() - t0}ms`)
   return { ok: true, id: sentId }
 }
 
@@ -5463,14 +5963,33 @@ async function shutdownWorker(reason) {
   }
   try {
     const authDir = path.join(momai.storage.storageDir, 'baileys-auth')
-    await reEncryptCredsAfterBaileys(authDir).catch(() => { })
-    // Clean shutdown: backup auth files into the vault. In dev mode (pnpm run dev,
-    // server reload, hot reload), never delete working plain files so Baileys
-    // preserves its cryptographic Signal ratchets and never gets stuck in "Aguardando mensagem".
-    const isDev = process.env.MOMAI_IS_DEV === '1' || process.env.NODE_ENV !== 'production'
-    await vaultAuthDir(authDir, { deletePlain: !isDev }).catch((err) =>
-      momai.log(`[whatsapp:worker] Auth vault failed: ${err.message}`)
-    )
+    if (_authMode === 'sessionFiles') {
+      // Auth records are written encrypted to sessionFiles; ensure no legacy
+      // plain credentials remain in the local auth directory.
+      try {
+        const fsSync = require('fs')
+        if (fsSync.existsSync(authDir)) {
+          for (const name of fsSync.readdirSync(authDir)) {
+            if (name === 'worker.lock') continue
+            try {
+              fsSync.rmSync(path.join(authDir, name), { recursive: true, force: true })
+            } catch { }
+          }
+        }
+      } catch { }
+    } else {
+      await reEncryptCredsAfterBaileys(authDir).catch((err) =>
+        momai.log(`[whatsapp:worker] ERROR: re-encrypt failed: ${err?.message || err}`)
+      )
+      // Clean shutdown removes plain auth files on every platform/mode once the
+      // encrypted vault is safely written.
+      const vaulted = await vaultAuthDir(authDir, { deletePlain: true })
+      if (!vaulted) {
+        momai.log(
+          '[whatsapp:worker] ERROR: auth vault failed on shutdown; plain session files may remain'
+        )
+      }
+    }
   } finally {
     releaseLock()
     try {
@@ -5763,7 +6282,9 @@ process.on('message', async (msg) => {
               const entries = Array.isArray(owa) ? owa : null
               const entry = entries?.find((r) => r?.jid)
               if (entry?.jid && entry.jid !== jid) {
-                momai.log(`[send_voice_note] updating target JID from "${jid}" to canonical "${entry.jid}"`)
+                momai.log(
+                  `[send_voice_note] updating target from ${_redactJidForLog(jid)} to canonical ${_redactJidForLog(entry.jid)}`
+                )
                 jid = entry.jid
               }
             } catch (err: any) {
@@ -5848,7 +6369,7 @@ process.on('message', async (msg) => {
               id: sentId
             })
 
-            momai.log(`[whatsapp] send_voice_note OK to ${jid} (${audioBuffer.length} bytes, ptt=${ptt})`)
+            momai.log(`[whatsapp] send_voice_note OK dest=${_redactJidForLog(jid)} bytes=${audioBuffer.length} ptt=${ptt}`)
             result = {
               ok: true,
               contact: displayName,
@@ -5945,7 +6466,7 @@ process.on('message', async (msg) => {
             key.participant = participant
           }
 
-          momai.log(`[whatsapp] send_reaction: emoji="${emoji}", msgId=${messageId}, destJid=${destinationJid}, remoteJid=${targetRemoteJid}, fromMe=${isFromMe}, participant=${participant || 'none'}`)
+          momai.log(`[whatsapp] send_reaction: emoji=${emoji ? 'set' : 'removed'}, msgId=${_redactIdentifier(messageId)}, dest=${_redactJidForLog(destinationJid)}, remote=${_redactJidForLog(targetRemoteJid)}, fromMe=${isFromMe}, participant=${participant ? _redactJidForLog(participant) : 'none'}`)
 
           try {
             const sent = await sock.sendMessage(destinationJid, {
@@ -6126,8 +6647,8 @@ process.on('message', async (msg) => {
                 }
               }
               if (untombstoned) {
-                await momai.storage.set(_getDeletedConversationsKey(), deletedConversations).catch(() => { })
-                await momai.storage.set(DELETED_CONVERSATIONS_KEY, deletedConversations).catch(() => { })
+                _rebuildTombstoneIndexes()
+                await _persistDeletedConversations()
               }
             } catch { }
             result = {
@@ -6266,43 +6787,20 @@ process.on('message', async (msg) => {
             totalMessages,
             syncedContacts: syncedContactsCount,
             disabledCount: disabledContacts.length,
-            monitoredCount: monitoredContactsCount,
-            ...(!connected && _qrStillValid()
-              ? {
-                qr: lastQr,
-                qrExpiresIn: Math.max(1, Math.ceil((QR_TTL_MS - (Date.now() - lastQrAt)) / 1000))
-              }
-              : {})
+            monitoredCount: monitoredContactsCount
           }
           break
         }
         case 'show_connection_qr': {
-          // Tool for the LLM: hand the user a chat card with the connection QR
-          // instead of a wall of pairing instructions. Reuses the same QR
-          // cache/connect path as `request_qr`, but never wipes the session —
-          // a logged-out session is cleaned up by the `loggedOut` handler.
+          // Tool for the LLM: never return the pairing QR in the tool result
+          // (transcripts/logs). The card starts pending and follows qr_code
+          // events delivered to the authenticated UI only.
           if (connected) {
             result = _buildConnectionQrCardResult({ connected: true, now: Date.now() })
             break
           }
-          if (_qrStillValid()) {
-            result = _buildConnectionQrCardResult({
-              connected: false,
-              qr: lastQr,
-              expiresIn: _qrExpiresInSeconds(),
-              now: Date.now()
-            })
-            break
-          }
           _triggerConnectionForQr()
-          const awaitedQr = await _waitForQr(QR_CARD_WAIT_MS)
-          const validQr = awaitedQr || (_qrStillValid() ? lastQr : null)
-          result = _buildConnectionQrCardResult({
-            connected,
-            qr: validQr,
-            expiresIn: validQr ? _qrExpiresInSeconds() : 0,
-            now: Date.now()
-          })
+          result = _buildConnectionQrCardResult({ connected: false, now: Date.now() })
           break
         }
         case 'restart':
@@ -6313,8 +6811,10 @@ process.on('message', async (msg) => {
             break
           }
           if (_qrStillValid() && !forcePairing) {
+            // Emit the QR only as a live event to the authenticated UI; the
+            // command result itself never carries the bearer QR payload.
             _emitQrCode(lastQr)
-            result = { ok: true, qr: lastQr, expiresIn: _qrExpiresInSeconds() }
+            result = { ok: true, pending: true, hasCredentials: false }
             break
           }
           // The page polls request_qr (~1s) while waiting for a QR. If a connect
@@ -6325,17 +6825,10 @@ process.on('message', async (msg) => {
             result = { ok: true, pending: true, hasCredentials: false }
             break
           }
-          const fsSync = require('fs')
           const authDir = path.join(momai.storage.storageDir, 'baileys-auth')
           if (forcePairing) {
-            momai.log('request_qr: force pairing — clearing saved session')
-            try {
-              if (fsSync.existsSync(authDir)) {
-                fsSync.rmSync(authDir, { recursive: true, force: true })
-              }
-            } catch (err) {
-              momai.log(`force-pairing wipe failed: ${err.message}`)
-            }
+            momai.log('request_qr: force pairing - clearing saved session')
+            await _clearAuthStorage(authDir)
             lastQr = null
             lastQrAt = 0
           } else {
@@ -6507,7 +7000,7 @@ process.on('message', async (msg) => {
           const readJid = String(msg.payload?.args?.jid || msg.payload?.args?.contactJid || '').trim()
           if (readJid) {
             const changed = await removeUnreadBadge(readJid)
-            if (changed) momai.log(`[whatsapp] mark_conversation_read: ${readJid}`)
+            if (changed) momai.log(`[whatsapp] mark_conversation_read: ${_redactJidForLog(readJid)}`)
             momai.sendEvent('conversation_read', { contactJid: readJid })
           }
           result = { ok: true }
@@ -6770,8 +7263,8 @@ process.on('message', async (msg) => {
             }
             if (namesChanged) saveDeletedConversationNames().catch(() => { })
           } catch { }
-          await momai.storage.set(_getDeletedConversationsKey(), deletedConversations).catch(() => { })
-          await momai.storage.set(DELETED_CONVERSATIONS_KEY, deletedConversations).catch(() => { })
+          _rebuildTombstoneIndexes()
+          await _persistDeletedConversations()
 
 
           const before = chatHistory.length
@@ -6792,18 +7285,15 @@ process.on('message', async (msg) => {
           const deleted = before - chatHistory.length
 
 
-          const legacySources = [
-            ...new Set([_currentPhone ? _getChatHistoryKey() : null, CHAT_HISTORY_KEY].filter(Boolean))
-          ].map((key) => ({
-            key,
-            phone: key === CHAT_HISTORY_KEY ? null : _currentPhone || null
-          }))
-          await _deleteHistoryMessages(momai, [...targetJids], { sources: legacySources, phone: _currentPhone || null })
-
-          if (_currentPhone) {
-            await momai.storage.set(_getChatHistoryKey(), chatHistory).catch(() => { })
-          }
-          await momai.storage.set(CHAT_HISTORY_KEY, chatHistory).catch(() => { })
+          // Only the current account's scoped key is migrated/cleaned. The
+          // legacy unscoped blob is no longer rewritten on deletes.
+          const legacySources = _currentPhone
+            ? [{ key: _getChatHistoryKey(), phone: _currentPhone }]
+            : []
+          await _deleteHistoryMessages(momai, [...targetJids], {
+            sources: legacySources,
+            phone: _currentPhone || null
+          })
 
           for (const target of targetJids) {
             await removeUnreadBadge(target).catch(() => { })
@@ -6856,7 +7346,7 @@ process.on('message', async (msg) => {
               }
 
               if (!msgId) {
-                momai.log(`[whatsapp] Cannot revoke message without id for ${rawJid}`)
+                momai.log(`[whatsapp] Cannot revoke message without id for ${_redactJidForLog(rawJid)}`)
                 continue
               }
 
@@ -6871,9 +7361,13 @@ process.on('message', async (msg) => {
                     deleteKey.participant = participant
                   }
                   await sock.sendMessage(targetSendJid, { delete: deleteKey })
-                  momai.log(`[whatsapp] Revoked message ${msgId} on WhatsApp for everyone in ${targetSendJid}`)
+                  momai.log(
+                    `[whatsapp] Revoked message ${_redactIdentifier(msgId)} for ${_redactJidForLog(targetSendJid)}`
+                  )
                 } catch (err: any) {
-                  momai.log(`[whatsapp] Error revoking message ${msgId}: ${err?.message || err}`)
+                  momai.log(
+                    `[whatsapp] Error revoking message ${_redactIdentifier(msgId)}: ${err?.message || err}`
+                  )
                 }
               } else {
                 try {
@@ -6901,8 +7395,8 @@ process.on('message', async (msg) => {
           for (const key of deleteKeys) {
             deletedConversations[`msg_${key}`] = Math.floor(Date.now() / 1000)
           }
-          await momai.storage.set(_getDeletedConversationsKey(), deletedConversations).catch(() => { })
-          await momai.storage.set(DELETED_CONVERSATIONS_KEY, deletedConversations).catch(() => { })
+          _rebuildTombstoneIndexes()
+          await _persistDeletedConversations()
 
           // 3. Remove matching messages from in-memory chatHistory
           const before = chatHistory.length
@@ -6936,6 +7430,11 @@ process.on('message', async (msg) => {
         case 'flush_credentials':
           try {
             const authDir = path.join(momai.storage.storageDir, 'baileys-auth')
+            if (_authMode === 'sessionFiles') {
+              await flushPersistedChatHistory()
+              result = { ok: true, reEncrypted: false, vaulted: true, encrypted: true, count: chatHistory.length }
+              break
+            }
             const reEncrypted = await reEncryptCredsAfterBaileys(authDir)
             // Backup only: the plain files stay while the socket may still be
             // writing. The vault that removes them runs on clean shutdown.
@@ -7044,7 +7543,7 @@ process.on('message', async (msg) => {
               meta = await withTimeout(sock.groupMetadata(groupJid), 5000)
               if (meta) groupMetaCache.set(groupJid, { data: meta, fetchedAt: Date.now() })
             } catch (e) {
-              momai.log(`[presence] groupMetadata ${groupJid}: ${e?.message || e}`)
+              momai.log(`[presence] groupMetadata ${_redactJidForLog(groupJid)}: ${e?.message || e}`)
               meta = cachedMeta?.data || null
             }
           }
@@ -7057,7 +7556,19 @@ process.on('message', async (msg) => {
           }
           // Assina o grupo inteiro e renova as assinaturas periodicamente:
           // assinaturas podem expirar em silêncio e aí a contagem cai.
-          await _subscribePresence(participants, { limit: 250, minAgeMs: PRESENCE_RESUBSCRIBE_MS })
+          const deadlineAt = Date.now() + 5000
+          const subscribed = await _subscribePresence(participants, {
+            limit: 250,
+            minAgeMs: PRESENCE_RESUBSCRIBE_MS,
+            deadlineAt
+          })
+          if (subscribed.length > 0 && participants.some((jid) => !_findPresenceEntry(jid))) {
+            const waitUntil = Math.min(deadlineAt, Date.now() + 600)
+            while (Date.now() < waitUntil) {
+              if (participants.every((jid) => _findPresenceEntry(jid))) break
+              await new Promise((r) => setTimeout(r, 80))
+            }
+          }
           const presences = {}
           let online = 0
           for (const jid of participants) {
@@ -7074,7 +7585,7 @@ process.on('message', async (msg) => {
             participants: presences
           }
           momai.log(
-            `[presence] group ${groupJid} total=${participants.length} online=${online} known=${Object.keys(presences).length}`
+            `[presence] group ${_redactJidForLog(groupJid)} total=${participants.length} online=${online} known=${Object.keys(presences).length}`
           )
           break
         }
@@ -7177,16 +7688,8 @@ process.on('message', async (msg) => {
             }
             sock = null
           }
-          // Clear session files from disk so Baileys generates a clean QR
-          try {
-            const fsSync = require('fs')
-            const authDir = path.join(momai.storage.storageDir, 'baileys-auth')
-            if (fsSync.existsSync(authDir)) {
-              fsSync.rmSync(authDir, { recursive: true, force: true })
-            }
-          } catch (err) {
-            momai.log(`disconnect session wipe failed: ${err.message}`)
-          }
+          // Clear active auth storage (sessionFiles ciphertext or legacy dir)
+          await _clearAuthStorage(path.join(momai.storage.storageDir, 'baileys-auth'))
           // Reset internal session state (contacts, history, socket refs)
           _resetSessionState()
           momai.sendEvent('authenticated', { status: 'logged_out' })
