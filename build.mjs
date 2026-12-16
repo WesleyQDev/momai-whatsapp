@@ -1,32 +1,21 @@
 import { build, context } from 'esbuild'
-import { readFileSync, mkdirSync, existsSync } from 'node:fs'
+import { readFileSync, mkdirSync, existsSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { resolveUiEntries } from './scripts/package-files.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const manifest = JSON.parse(readFileSync(path.join(__dirname, 'manifest.json'), 'utf8'))
+const isProduction = process.env.NODE_ENV === 'production'
 
-const entries = []
-if (manifest.ui?.page && existsSync(path.join(__dirname, 'src/page.tsx')))
-  entries.push({ in: 'src/page.tsx', out: 'page' })
-if (manifest.ui?.panel && existsSync(path.join(__dirname, 'src/panel.tsx')))
-  entries.push({ in: 'src/panel.tsx', out: 'panel' })
-if (manifest.ui?.share && existsSync(path.join(__dirname, 'src/share.tsx')))
-  entries.push({ in: 'src/share.tsx', out: 'share' })
-if (Array.isArray(manifest.ui?.widgets)) {
-  for (const widget of manifest.ui.widgets) {
-    const entry = widget?.entry || widget?.file
-    if (!entry || typeof entry !== 'string' || !entry.startsWith('dist/') || !entry.endsWith('.js')) continue
-    const out = entry.slice('dist/'.length, -'.js'.length)
-    const id = widget?.id
-    const candidates = id ? [`src/widgets/${id}.tsx`, `src/widgets/${id}.ts`] : []
-    for (const candidate of candidates) {
-      if (existsSync(path.join(__dirname, candidate))) {
-        entries.push({ in: candidate, out })
-        break
-      }
-    }
-  }
+// Entrada declarada no manifesto sem fonte é erro (TS-08), não skip silencioso.
+const { entries, errors: entryErrors } = resolveUiEntries(manifest, (rel) =>
+  existsSync(path.join(__dirname, rel))
+)
+if (entryErrors.length > 0) {
+  console.error('[skill:build] Entradas declaradas no manifesto sem fonte válida:')
+  for (const error of entryErrors) console.error(`  - ${error}`)
+  process.exit(1)
 }
 
 if (entries.length === 0) {
@@ -34,6 +23,9 @@ if (entries.length === 0) {
   process.exit(0)
 }
 
+// Limpa dist/ antes de gerar (TS-18): bundle renomeado/removido não pode
+// continuar sendo distribuído dentro do ZIP.
+rmSync(path.join(__dirname, 'dist'), { recursive: true, force: true })
 mkdirSync(path.join(__dirname, 'dist'), { recursive: true })
 
 // Fornece react/react-dom/jsx-runtime/momai:sdk via window globals setados pelo host
@@ -84,8 +76,9 @@ const options = {
   jsxImportSource: 'react',
   target: 'es2022',
   platform: 'browser',
-  minify: process.env.NODE_ENV === 'production',
-  sourcemap: true,
+  minify: isProduction,
+  // Sourcemap completo só em desenvolvimento; o release sai sem .map (TS-05).
+  sourcemap: !isProduction,
   outdir: 'dist',
   logLevel: 'info',
   // O build injeta fontes do renderer da MomAI via alias (momai:image-viewer, etc.).
@@ -111,5 +104,13 @@ if (process.argv.includes('--watch')) {
   console.log('[skill:build] Watching for changes...')
 } else {
   await build(options)
+  // Pós-build (TS-08): todo bundle esperado precisa existir em dist/.
+  for (const entry of entries) {
+    const output = path.join(__dirname, 'dist', `${entry.out}.js`)
+    if (!existsSync(output)) {
+      console.error(`[skill:build] Saída esperada não gerada: dist/${entry.out}.js`)
+      process.exit(1)
+    }
+  }
   console.log('[skill:build] Built →', entries.map((e) => e.out + '.js').join(', '))
 }

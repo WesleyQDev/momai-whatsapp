@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Typecheck, tests and package validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # pnpm antes do setup-node para o cache do setup-node enxergar o pnpm.
+      # Versão 10 alinhada ao lockfileVersion 9.0 (ver release.yml).
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '22'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Syntax-check build/package scripts
+        run: |
+          node --check build.mjs
+          node --check scripts/package-files.mjs
+          node --check scripts/package-extension.mjs
+
+      # Smoke do pacote sem zipar: lista única × grafo de requires × entradas
+      # de UI do manifesto × licença coerente (TS-01/TS-08/TS-14). O build de
+      # UI em si exige o checkout do MomAI e só roda no release.
+      - name: Validate package contents
+        run: node scripts/package-extension.mjs --validate-only
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test

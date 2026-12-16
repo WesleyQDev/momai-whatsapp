@@ -8,12 +8,13 @@
   },
   "description": "Extensão WhatsApp para MomAI",
   "author": "WesleyQDev",
-  "license": "MIT",
+  "license": "UNLICENSED",
   "main": "background-worker.ts",
   "scripts": {
     "build": "node build.mjs",
     "watch": "node build.mjs --watch",
-    "package": "node ../package-extension.mjs",
+    "package": "node scripts/package-extension.mjs",
+    "validate-package": "node scripts/package-extension.mjs --validate-only",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.runtime.json",
     "test": "vitest run"
   },
