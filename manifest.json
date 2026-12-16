@@ -25,6 +25,224 @@
         "whatsapp": "WhatsApp",
         "contacts": "Contatos",
         "voice": "Voz"
+      },
+      "eventTypes": {
+        "qr_code": {
+          "label": "Novo QR Code Gerado"
+        },
+        "authenticated": {
+          "label": "WhatsApp Autenticado"
+        },
+        "connection_status": {
+          "label": "Status da Conexão Alterado"
+        },
+        "contacts_synced": {
+          "label": "Contatos Sincronizados"
+        },
+        "contacts_updated": {
+          "label": "Contatos Atualizados"
+        },
+        "history_loaded": {
+          "label": "Histórico Carregado"
+        },
+        "whatsapp_message": {
+          "label": "Mensagem Recebida no WhatsApp",
+          "fields": {
+            "contact": {
+              "label": "Remetente (Contato ou Grupo)"
+            },
+            "message": {
+              "label": "Palavra-chave na Mensagem"
+            },
+            "timestamp": {
+              "label": "Horário"
+            },
+            "imageDataUri": {
+              "label": "Imagem / Mídia"
+            }
+          }
+        },
+        "whatsapp_notification": {
+          "label": "Notificação do WhatsApp"
+        },
+        "message_sent": {
+          "label": "Mensagem Enviada"
+        },
+        "message_status": {
+          "label": "Status da Mensagem Atualizado"
+        },
+        "presence_update": {
+          "label": "Presença do Contato Atualizada",
+          "fields": {
+            "jid": {
+              "label": "Contato"
+            },
+            "online": {
+              "label": "Online"
+            },
+            "lastSeen": {
+              "label": "Visto por Último"
+            }
+          }
+        },
+        "presence_privacy_updated": {
+          "label": "Privacidade de Presença Alterada"
+        }
+      },
+      "tools": {
+        "send_message": {
+          "label": "Enviar mensagem",
+          "description": "Envia uma mensagem para um contato ou grupo do WhatsApp. Pode incluir uma imagem com o texto como legenda: data URI, base64 ou o caminho de um arquivo local (ex.: o print salvo por outra extensão — enviar arquivo de fora da extensão pede a confirmação do usuário uma vez)."
+        },
+        "media_path_policy": {
+          "label": "Política de Caminho de Mídia",
+          "description": "Hook interno de política: decide se um envio com imagem por caminho de fora da extensão precisa da confirmação do usuário. O host chama automaticamente; não use diretamente."
+        },
+        "show_connection_qr": {
+          "label": "Mostrar QR de conexão",
+          "description": "Mostra no chat um card com o QR code para conectar o WhatsApp. Use quando o usuário pedir para conectar (ex.: \"conecta meu WhatsApp\", \"mostra o QR\"); falhas de envio por falta de conexão já trazem o card automaticamente. O card exibe o código centralizado, mostra o tempo restante, acompanha um código novo quando o WhatsApp gera outro e avisa quando a conexão for concluída."
+        },
+        "set_default_contact": {
+          "label": "Definir Contato Padrão",
+          "description": "Define o contato padrão para preencher o campo 'para quem' das actions."
+        },
+        "get_default_contact": {
+          "label": "Contato Padrão",
+          "description": "Retorna o contato padrão configurado."
+        },
+        "list_contacts": {
+          "label": "Listar contatos",
+          "description": "Lista os contatos monitorados no WhatsApp"
+        },
+        "get_conversation": {
+          "label": "Conversa",
+          "description": "Obtem o historico de mensagens de um contato ou grupo especifico"
+        },
+        "mark_conversation_read": {
+          "label": "Marcar como Lida",
+          "description": "Marca as mensagens de um contato ou grupo como lidas (limpa o aviso de nova mensagem)"
+        },
+        "get_unread": {
+          "label": "Não Lidas",
+          "description": "Lista os JIDs com mensagens nao lidas (bolinha de aviso ativa)"
+        },
+        "add_contact": {
+          "label": "Adicionar contato",
+          "description": "Adiciona um contato ou grupo para monitoramento"
+        },
+        "remove_contact": {
+          "label": "Remover contato",
+          "description": "Remove um contato ou grupo do monitoramento"
+        },
+        "set_contact_name": {
+          "label": "Nome Personalizado",
+          "description": "Define um nome personalizado para um contato (melhora o contexto do LLM)"
+        },
+        "sync_contacts": {
+          "label": "Sincronizar Contatos",
+          "description": "Força uma re-sincronização dos contatos do WhatsApp com o telefone. Use quando os contatos estiverem ausentes, incompletos ou desatualizados. Retorna a quantidade de contatos após a sincronização."
+        },
+        "get_avatars": {
+          "label": "Fotos de Perfil",
+          "description": "Busca fotos de perfil para uma lista de JIDs (contatos ou grupos)"
+        },
+        "get_presence": {
+          "label": "Ver Online e Visto por Último",
+          "description": "Retorna se os contatos estão online e o horário do último acesso. Só devolve os campos que as regras de privacidade da extensão permitem (Todos, Meus contatos, Exceto..., Ninguém)."
+        },
+        "get_group_presence": {
+          "label": "Ver Participantes Online do Grupo",
+          "description": "Conta quantos participantes do grupo estão online agora (e devolve a presença de cada um que as regras de privacidade permitirem)."
+        },
+        "get_presence_privacy": {
+          "label": "Consultar Privacidade de Presença",
+          "description": "Mostra as regras locais de presença (online e visto por último) e as categorias de privacidade do próprio WhatsApp da conta conectada."
+        },
+        "set_presence_privacy": {
+          "label": "Alterar Privacidade de Presença",
+          "description": "Altera as regras de visibilidade de presença. Modos: all (Todos), contacts (Meus contatos), except (Meus contatos exceto...), none (Ninguém). Aceita policy completa, feature+rule ou contact+feature+rule para exceções por contato."
+        },
+        "open_document": {
+          "label": "Abrir Documento",
+          "description": "Abre um documento recebido no aplicativo padrão do computador (Word para .docx, Acrobat/navegador para .pdf)"
+        },
+        "get_stats": {
+          "label": "Estatísticas",
+          "description": "Obtém estatísticas do WhatsApp"
+        },
+        "get_history": {
+          "label": "Histórico",
+          "description": "Obtém histórico de mensagens recentes"
+        },
+        "get_wa_contacts": {
+          "label": "Buscar contatos",
+          "description": "Lista os contatos do WhatsApp importados do telefone."
+        },
+        "get_wa_groups": {
+          "label": "Buscar grupos",
+          "description": "Lista os grupos do WhatsApp sincronizados."
+        },
+        "get_group_participants": {
+          "label": "Participantes do Grupo",
+          "description": "Lista os participantes de um grupo do WhatsApp com nomes e fotos."
+        },
+        "delete_message": {
+          "label": "Apagar Histórico",
+          "description": "Deleta todas as mensagens de um contato ou grupo do histórico."
+        },
+        "send_reaction": {
+          "label": "Enviar Reação",
+          "description": "Envia ou remove uma reação com emoji em uma mensagem do WhatsApp."
+        },
+        "send_voice_note": {
+          "label": "Enviar Áudio / Mensagem de Voz (TTS)",
+          "description": "Converte um texto em áudio usando o TTS atualmente configurado na MomAI e envia como mensagem de voz ou áudio para um contato ou grupo do WhatsApp."
+        }
+      },
+      "widgets": {
+        "unread": {
+          "name": "WhatsApp — Não lidas",
+          "description": "Conversas com mensagens não lidas",
+          "galleryPreview": [
+            {
+              "type": "metric",
+              "label": "Conversas não lidas",
+              "value": "3"
+            },
+            {
+              "type": "list",
+              "items": [
+                {
+                  "title": "Marina Costa",
+                  "subtitle": "Chego em 10 minutos",
+                  "trailing": "10:42",
+                  "badge": "Nova"
+                },
+                {
+                  "title": "Grupo Família",
+                  "subtitle": "Você: Combinado!",
+                  "trailing": "10:35"
+                }
+              ]
+            }
+          ]
+        },
+        "last-message": {
+          "name": "WhatsApp — Última mensagem",
+          "description": "Última mensagem recebida",
+          "galleryPreview": [
+            {
+              "type": "list",
+              "items": [
+                {
+                  "title": "Marina Costa",
+                  "subtitle": "Você: Combinado, até amanhã!",
+                  "trailing": "10:42"
+                }
+              ]
+            }
+          ]
+        }
       }
     },
     "en-US": {
@@ -82,6 +300,23 @@
         },
         "message_status": {
           "label": "Message Status Updated"
+        },
+        "presence_update": {
+          "label": "Contact Presence Updated",
+          "fields": {
+            "jid": {
+              "label": "Contact"
+            },
+            "online": {
+              "label": "Online"
+            },
+            "lastSeen": {
+              "label": "Last seen"
+            }
+          }
+        },
+        "presence_privacy_updated": {
+          "label": "Presence Privacy Changed"
         }
       },
       "tools": {
@@ -116,6 +351,127 @@
         "send_voice_note": {
           "label": "Send Voice Message (TTS)",
           "description": "Synthesizes and sends a voice audio message using MomAI TTS to a contact or group"
+        },
+        "media_path_policy": {
+          "label": "Media Path Policy",
+          "description": "Internal policy hook: decides whether sending an image from outside the extension needs user confirmation. Called automatically by the host; do not use directly."
+        },
+        "set_default_contact": {
+          "label": "Set Default Contact",
+          "description": "Sets the default contact used to prefill the 'recipient' field of actions."
+        },
+        "get_default_contact": {
+          "label": "Get Default Contact",
+          "description": "Returns the configured default contact."
+        },
+        "get_conversation": {
+          "label": "Get Conversation",
+          "description": "Gets the message history of a specific contact or group."
+        },
+        "mark_conversation_read": {
+          "label": "Mark Conversation as Read",
+          "description": "Marks a contact's or group's messages as read (clears the unread badge)."
+        },
+        "get_unread": {
+          "label": "Get Unread Conversations",
+          "description": "Lists JIDs with unread messages (active unread dot)."
+        },
+        "set_contact_name": {
+          "label": "Set Contact Name",
+          "description": "Sets a custom name for a contact (improves LLM context)."
+        },
+        "sync_contacts": {
+          "label": "Sync Contacts",
+          "description": "Forces a re-sync of WhatsApp contacts with the phone. Use when contacts are missing, incomplete or outdated. Returns the contact count after syncing."
+        },
+        "get_avatars": {
+          "label": "Get Avatars",
+          "description": "Fetches profile photos for a list of JIDs (contacts or groups)."
+        },
+        "get_presence": {
+          "label": "See Online and Last Seen",
+          "description": "Returns whether contacts are online and their last-seen time. Only returns fields allowed by the extension's privacy rules (Everyone, My Contacts, Except..., Nobody)."
+        },
+        "get_group_presence": {
+          "label": "See How Many Group Participants Are Online",
+          "description": "Counts how many group participants are online now (and returns each one's presence where privacy rules allow)."
+        },
+        "get_presence_privacy": {
+          "label": "Get Presence Privacy",
+          "description": "Shows the local presence rules (online and last seen) and the connected account's own WhatsApp privacy categories."
+        },
+        "set_presence_privacy": {
+          "label": "Set Presence Privacy",
+          "description": "Changes presence visibility rules. Modes: all (Everyone), contacts (My Contacts), except (My Contacts except...), none (Nobody). Accepts a full policy, feature+rule, or contact+feature+rule for per-contact exceptions."
+        },
+        "open_document": {
+          "label": "Open Document",
+          "description": "Opens a received document in the computer's default app (Word for .docx, Acrobat/browser for .pdf)."
+        },
+        "get_wa_contacts": {
+          "label": "Get WhatsApp Contacts",
+          "description": "Lists WhatsApp contacts imported from the phone."
+        },
+        "get_wa_groups": {
+          "label": "Get WhatsApp Groups",
+          "description": "Lists synced WhatsApp groups."
+        },
+        "get_group_participants": {
+          "label": "Get Group Participants",
+          "description": "Lists a WhatsApp group's participants with names and photos."
+        },
+        "delete_message": {
+          "label": "Delete Message History",
+          "description": "Deletes all messages of a contact or group from the history."
+        },
+        "send_reaction": {
+          "label": "Send Reaction",
+          "description": "Sends or removes an emoji reaction on a WhatsApp message."
+        }
+      },
+      "widgets": {
+        "unread": {
+          "name": "WhatsApp — Unread",
+          "description": "Conversations with unread messages",
+          "galleryPreview": [
+            {
+              "type": "metric",
+              "label": "Unread conversations",
+              "value": "3"
+            },
+            {
+              "type": "list",
+              "items": [
+                {
+                  "title": "Marina Costa",
+                  "subtitle": "I'll be there in 10 minutes",
+                  "trailing": "10:42",
+                  "badge": "New"
+                },
+                {
+                  "title": "Family Group",
+                  "subtitle": "You: Sounds good!",
+                  "trailing": "10:35"
+                }
+              ]
+            }
+          ]
+        },
+        "last-message": {
+          "name": "WhatsApp — Last Message",
+          "description": "Last received message",
+          "galleryPreview": [
+            {
+              "type": "list",
+              "items": [
+                {
+                  "title": "Marina Costa",
+                  "subtitle": "You: Sounds good, see you tomorrow!",
+                  "trailing": "10:42"
+                }
+              ]
+            }
+          ]
         }
       }
     },
@@ -174,6 +530,23 @@
         },
         "message_status": {
           "label": "Estado del mensaje actualizado"
+        },
+        "presence_update": {
+          "label": "Presencia del contacto actualizada",
+          "fields": {
+            "jid": {
+              "label": "Contacto"
+            },
+            "online": {
+              "label": "En línea"
+            },
+            "lastSeen": {
+              "label": "Visto por última vez"
+            }
+          }
+        },
+        "presence_privacy_updated": {
+          "label": "Privacidad de presencia alterada"
         }
       },
       "tools": {
@@ -204,6 +577,131 @@
         "show_connection_qr": {
           "label": "Mostrar QR de conexión",
           "description": "Muestra una tarjeta con el código QR para conectar WhatsApp"
+        },
+        "media_path_policy": {
+          "label": "Política de ruta de medios",
+          "description": "Hook interno de política: decide si enviar una imagen desde fuera de la extensión necesita confirmación del usuario. El host lo llama automáticamente; no lo uses directamente."
+        },
+        "set_default_contact": {
+          "label": "Definir contacto predeterminado",
+          "description": "Define el contacto predeterminado para rellenar el campo «para quién» de las acciones."
+        },
+        "get_default_contact": {
+          "label": "Obtener contacto predeterminado",
+          "description": "Devuelve el contacto predeterminado configurado."
+        },
+        "get_conversation": {
+          "label": "Obtener conversación",
+          "description": "Obtiene el historial de mensajes de un contacto o grupo concreto."
+        },
+        "mark_conversation_read": {
+          "label": "Marcar conversación como leída",
+          "description": "Marca los mensajes de un contacto o grupo como leídos (borra el aviso de mensaje nuevo)."
+        },
+        "get_unread": {
+          "label": "Obtener no leídas",
+          "description": "Lista los JID con mensajes no leídos (punto de aviso activo)."
+        },
+        "set_contact_name": {
+          "label": "Definir nombre personalizado",
+          "description": "Define un nombre personalizado para un contacto (mejora el contexto del LLM)."
+        },
+        "sync_contacts": {
+          "label": "Sincronizar contactos",
+          "description": "Fuerza una resincronización de los contactos de WhatsApp con el teléfono. Úsalo cuando los contactos falten, estén incompletos o desactualizados. Devuelve la cantidad de contactos tras sincronizar."
+        },
+        "get_avatars": {
+          "label": "Obtener avatares",
+          "description": "Busca fotos de perfil para una lista de JID (contactos o grupos)."
+        },
+        "get_presence": {
+          "label": "Ver en línea y visto por última vez",
+          "description": "Devuelve si los contactos están en línea y la hora de su último acceso. Solo devuelve los campos que permiten las reglas de privacidad de la extensión (Todos, Mis contactos, Excepto..., Nadie)."
+        },
+        "get_group_presence": {
+          "label": "Ver cuántos participantes del grupo están en línea",
+          "description": "Cuenta cuántos participantes del grupo están en línea ahora (y devuelve la presencia de cada uno cuando las reglas de privacidad lo permiten)."
+        },
+        "get_presence_privacy": {
+          "label": "Consultar privacidad de presencia",
+          "description": "Muestra las reglas locales de presencia (en línea y visto por última vez) y las categorías de privacidad del propio WhatsApp de la cuenta conectada."
+        },
+        "set_presence_privacy": {
+          "label": "Cambiar privacidad de presencia",
+          "description": "Cambia las reglas de visibilidad de presencia. Modos: all (Todos), contacts (Mis contactos), except (Mis contactos excepto...), none (Nadie). Acepta la política completa, feature+rule o contact+feature+rule para excepciones por contacto."
+        },
+        "open_document": {
+          "label": "Abrir documento",
+          "description": "Abre un documento recibido en la aplicación predeterminada del ordenador (Word para .docx, Acrobat/navegador para .pdf)."
+        },
+        "get_wa_contacts": {
+          "label": "Obtener contactos de WhatsApp",
+          "description": "Lista los contactos de WhatsApp importados del teléfono."
+        },
+        "get_wa_groups": {
+          "label": "Obtener grupos de WhatsApp",
+          "description": "Lista los grupos de WhatsApp sincronizados."
+        },
+        "get_group_participants": {
+          "label": "Obtener participantes del grupo",
+          "description": "Lista los participantes de un grupo de WhatsApp con nombres y fotos."
+        },
+        "delete_message": {
+          "label": "Borrar historial",
+          "description": "Borra todos los mensajes de un contacto o grupo del historial."
+        },
+        "send_reaction": {
+          "label": "Enviar reacción",
+          "description": "Envía o quita una reacción con emoji en un mensaje de WhatsApp."
+        },
+        "send_voice_note": {
+          "label": "Enviar nota de voz (TTS)",
+          "description": "Sintetiza el texto en audio con el TTS configurado en MomAI y lo envía como mensaje de voz o audio a un contacto o grupo de WhatsApp."
+        }
+      },
+      "widgets": {
+        "unread": {
+          "name": "WhatsApp — No leídas",
+          "description": "Conversaciones con mensajes no leídos",
+          "galleryPreview": [
+            {
+              "type": "metric",
+              "label": "Conversaciones no leídas",
+              "value": "3"
+            },
+            {
+              "type": "list",
+              "items": [
+                {
+                  "title": "Marina Costa",
+                  "subtitle": "Llego en 10 minutos",
+                  "trailing": "10:42",
+                  "badge": "Nueva"
+                },
+                {
+                  "title": "Grupo Familia",
+                  "subtitle": "Tú: ¡De acuerdo!",
+                  "trailing": "10:35"
+                }
+              ]
+            }
+          ]
+        },
+        "last-message": {
+          "name": "WhatsApp — Último mensaje",
+          "description": "Último mensaje recibido",
+          "galleryPreview": [
+            {
+              "type": "list",
+              "items": [
+                {
+                  "title": "Marina Costa",
+                  "subtitle": "Tú: De acuerdo, ¡hasta mañana!",
+                  "trailing": "10:42"
+                }
+              ]
+            }
+          ]
         }
       }
     },
@@ -262,6 +760,23 @@
         },
         "message_status": {
           "label": "Statut du message mis à jour"
+        },
+        "presence_update": {
+          "label": "Présence du contact mise à jour",
+          "fields": {
+            "jid": {
+              "label": "Contact"
+            },
+            "online": {
+              "label": "En ligne"
+            },
+            "lastSeen": {
+              "label": "Vu pour la dernière fois"
+            }
+          }
+        },
+        "presence_privacy_updated": {
+          "label": "Confidentialité de présence modifiée"
         }
       },
       "tools": {
@@ -292,6 +807,131 @@
         "show_connection_qr": {
           "label": "Afficher le QR de connexion",
           "description": "Affiche une carte avec le QR code pour connecter WhatsApp"
+        },
+        "media_path_policy": {
+          "label": "Politique de chemin média",
+          "description": "Hook interne de politique : décide si l'envoi d'une image hors de l'extension nécessite une confirmation de l'utilisateur. Appelé automatiquement par l'hôte ; ne l'utilisez pas directement."
+        },
+        "set_default_contact": {
+          "label": "Définir le contact par défaut",
+          "description": "Définit le contact par défaut pour pré-remplir le champ « pour qui » des actions."
+        },
+        "get_default_contact": {
+          "label": "Obtenir le contact par défaut",
+          "description": "Renvoie le contact par défaut configuré."
+        },
+        "get_conversation": {
+          "label": "Obtenir la conversation",
+          "description": "Obtient l'historique des messages d'un contact ou groupe précis."
+        },
+        "mark_conversation_read": {
+          "label": "Marquer la conversation comme lue",
+          "description": "Marque les messages d'un contact ou groupe comme lus (efface l'indicateur de nouveau message)."
+        },
+        "get_unread": {
+          "label": "Obtenir les non-lus",
+          "description": "Liste les JID avec des messages non lus (point de notification actif)."
+        },
+        "set_contact_name": {
+          "label": "Définir un nom personnalisé",
+          "description": "Définit un nom personnalisé pour un contact (améliore le contexte du LLM)."
+        },
+        "sync_contacts": {
+          "label": "Synchroniser les contacts",
+          "description": "Force une resynchronisation des contacts WhatsApp avec le téléphone. À utiliser quand les contacts sont absents, incomplets ou obsolètes. Renvoie le nombre de contacts après synchronisation."
+        },
+        "get_avatars": {
+          "label": "Obtenir les avatars",
+          "description": "Récupère les photos de profil pour une liste de JID (contacts ou groupes)."
+        },
+        "get_presence": {
+          "label": "Voir en ligne et vu pour la dernière fois",
+          "description": "Renvoie si les contacts sont en ligne et leur heure de dernière connexion. Ne renvoie que les champs autorisés par les règles de confidentialité de l'extension (Tous, Mes contacts, Sauf..., Personne)."
+        },
+        "get_group_presence": {
+          "label": "Voir combien de participants du groupe sont en ligne",
+          "description": "Compte combien de participants du groupe sont en ligne maintenant (et renvoie la présence de chacun quand les règles de confidentialité le permettent)."
+        },
+        "get_presence_privacy": {
+          "label": "Voir la confidentialité de présence",
+          "description": "Affiche les règles locales de présence (en ligne et vu pour la dernière fois) et les catégories de confidentialité WhatsApp du compte connecté."
+        },
+        "set_presence_privacy": {
+          "label": "Modifier la confidentialité de présence",
+          "description": "Modifie les règles de visibilité de présence. Modes : all (Tous), contacts (Mes contacts), except (Mes contacts sauf...), none (Personne). Accepte une politique complète, feature+rule ou contact+feature+rule pour les exceptions par contact."
+        },
+        "open_document": {
+          "label": "Ouvrir un document",
+          "description": "Ouvre un document reçu dans l'application par défaut de l'ordinateur (Word pour .docx, Acrobat/navigateur pour .pdf)."
+        },
+        "get_wa_contacts": {
+          "label": "Obtenir les contacts WhatsApp",
+          "description": "Liste les contacts WhatsApp importés du téléphone."
+        },
+        "get_wa_groups": {
+          "label": "Obtenir les groupes WhatsApp",
+          "description": "Liste les groupes WhatsApp synchronisés."
+        },
+        "get_group_participants": {
+          "label": "Obtenir les participants du groupe",
+          "description": "Liste les participants d'un groupe WhatsApp avec noms et photos."
+        },
+        "delete_message": {
+          "label": "Effacer l'historique",
+          "description": "Efface tous les messages d'un contact ou groupe de l'historique."
+        },
+        "send_reaction": {
+          "label": "Envoyer une réaction",
+          "description": "Envoie ou retire une réaction emoji sur un message WhatsApp."
+        },
+        "send_voice_note": {
+          "label": "Envoyer une note vocale (TTS)",
+          "description": "Synthétise le texte en audio avec le TTS configuré dans MomAI et l'envoie comme message vocal ou audio à un contact ou groupe WhatsApp."
+        }
+      },
+      "widgets": {
+        "unread": {
+          "name": "WhatsApp — Non lus",
+          "description": "Conversations avec des messages non lus",
+          "galleryPreview": [
+            {
+              "type": "metric",
+              "label": "Conversations non lues",
+              "value": "3"
+            },
+            {
+              "type": "list",
+              "items": [
+                {
+                  "title": "Marina Costa",
+                  "subtitle": "J'arrive dans 10 minutes",
+                  "trailing": "10:42",
+                  "badge": "Nouveau"
+                },
+                {
+                  "title": "Groupe Famille",
+                  "subtitle": "Vous : D'accord !",
+                  "trailing": "10:35"
+                }
+              ]
+            }
+          ]
+        },
+        "last-message": {
+          "name": "WhatsApp — Dernier message",
+          "description": "Dernier message reçu",
+          "galleryPreview": [
+            {
+              "type": "list",
+              "items": [
+                {
+                  "title": "Marina Costa",
+                  "subtitle": "Vous : D'accord, à demain !",
+                  "trailing": "10:42"
+                }
+              ]
+            }
+          ]
         }
       }
     },
@@ -350,6 +990,23 @@
         },
         "message_status": {
           "label": "Nachrichtenstatus aktualisiert"
+        },
+        "presence_update": {
+          "label": "Kontaktpräsenz aktualisiert",
+          "fields": {
+            "jid": {
+              "label": "Kontakt"
+            },
+            "online": {
+              "label": "Online"
+            },
+            "lastSeen": {
+              "label": "Zuletzt gesehen"
+            }
+          }
+        },
+        "presence_privacy_updated": {
+          "label": "Präsenz-Datenschutz geändert"
         }
       },
       "tools": {
@@ -380,6 +1037,131 @@
         "show_connection_qr": {
           "label": "Verbindungs-QR anzeigen",
           "description": "Zeigt eine Karte mit dem QR-Code zum Verbinden von WhatsApp"
+        },
+        "media_path_policy": {
+          "label": "Medienpfad-Richtlinie",
+          "description": "Interner Richtlinien-Hook: entscheidet, ob das Senden eines Bildes von außerhalb der Erweiterung eine Nutzerbestätigung braucht. Wird automatisch vom Host aufgerufen; nicht direkt verwenden."
+        },
+        "set_default_contact": {
+          "label": "Standardkontakt festlegen",
+          "description": "Legt den Standardkontakt fest, um das Feld „An wen\" der Aktionen vorzufüllen."
+        },
+        "get_default_contact": {
+          "label": "Standardkontakt abrufen",
+          "description": "Gibt den konfigurierten Standardkontakt zurück."
+        },
+        "get_conversation": {
+          "label": "Unterhaltung abrufen",
+          "description": "Ruft den Nachrichtenverlauf eines bestimmten Kontakts oder einer Gruppe ab."
+        },
+        "mark_conversation_read": {
+          "label": "Unterhaltung als gelesen markieren",
+          "description": "Markiert die Nachrichten eines Kontakts oder einer Gruppe als gelesen (löscht den Hinweis auf neue Nachrichten)."
+        },
+        "get_unread": {
+          "label": "Ungelesene abrufen",
+          "description": "Listet JIDs mit ungelesenen Nachrichten (aktiver Hinweis-Punkt)."
+        },
+        "set_contact_name": {
+          "label": "Anzeigenamen festlegen",
+          "description": "Legt einen eigenen Namen für einen Kontakt fest (verbessert den LLM-Kontext)."
+        },
+        "sync_contacts": {
+          "label": "Kontakte synchronisieren",
+          "description": "Erzwingt eine Neusynchronisierung der WhatsApp-Kontakte mit dem Telefon. Verwenden, wenn Kontakte fehlen, unvollständig oder veraltet sind. Gibt die Kontaktanzahl nach der Synchronisierung zurück."
+        },
+        "get_avatars": {
+          "label": "Avatare abrufen",
+          "description": "Holt Profilfotos für eine Liste von JIDs (Kontakte oder Gruppen)."
+        },
+        "get_presence": {
+          "label": "Online und zuletzt gesehen anzeigen",
+          "description": "Gibt zurück, ob Kontakte online sind, und die Zeit ihres letzten Zugriffs. Gibt nur Felder zurück, die die Datenschutzregeln der Erweiterung erlauben (Alle, Meine Kontakte, Außer..., Niemand)."
+        },
+        "get_group_presence": {
+          "label": "Sehen, wie viele Gruppenmitglieder online sind",
+          "description": "Zählt, wie viele Gruppenmitglieder jetzt online sind (und gibt die Präsenz jedes Einzelnen zurück, wenn die Datenschutzregeln das erlauben)."
+        },
+        "get_presence_privacy": {
+          "label": "Präsenz-Datenschutz anzeigen",
+          "description": "Zeigt die lokalen Präsenzregeln (online und zuletzt gesehen) und die eigenen WhatsApp-Datenschutzkategorien des verbundenen Kontos."
+        },
+        "set_presence_privacy": {
+          "label": "Präsenz-Datenschutz ändern",
+          "description": "Ändert die Sichtbarkeitsregeln für Präsenz. Modi: all (Alle), contacts (Meine Kontakte), except (Meine Kontakte außer...), none (Niemand). Akzeptiert eine vollständige Richtlinie, feature+rule oder contact+feature+rule für Ausnahmen pro Kontakt."
+        },
+        "open_document": {
+          "label": "Dokument öffnen",
+          "description": "Öffnet ein erhaltenes Dokument in der Standard-App des Computers (Word für .docx, Acrobat/Browser für .pdf)."
+        },
+        "get_wa_contacts": {
+          "label": "WhatsApp-Kontakte abrufen",
+          "description": "Listet die vom Telefon importierten WhatsApp-Kontakte."
+        },
+        "get_wa_groups": {
+          "label": "WhatsApp-Gruppen abrufen",
+          "description": "Listet synchronisierte WhatsApp-Gruppen."
+        },
+        "get_group_participants": {
+          "label": "Gruppenmitglieder abrufen",
+          "description": "Listet die Mitglieder einer WhatsApp-Gruppe mit Namen und Fotos."
+        },
+        "delete_message": {
+          "label": "Nachrichtenverlauf löschen",
+          "description": "Löscht alle Nachrichten eines Kontakts oder einer Gruppe aus dem Verlauf."
+        },
+        "send_reaction": {
+          "label": "Reaktion senden",
+          "description": "Sendet oder entfernt eine Emoji-Reaktion auf eine WhatsApp-Nachricht."
+        },
+        "send_voice_note": {
+          "label": "Sprachnachricht senden (TTS)",
+          "description": "Wandelt den Text mit dem in MomAI konfigurierten TTS in Audio um und sendet ihn als Sprachnachricht oder Audiodatei an einen Kontakt oder eine Gruppe."
+        }
+      },
+      "widgets": {
+        "unread": {
+          "name": "WhatsApp — Ungelesen",
+          "description": "Unterhaltungen mit ungelesenen Nachrichten",
+          "galleryPreview": [
+            {
+              "type": "metric",
+              "label": "Ungelesene Unterhaltungen",
+              "value": "3"
+            },
+            {
+              "type": "list",
+              "items": [
+                {
+                  "title": "Marina Costa",
+                  "subtitle": "Ich komme in 10 Minuten",
+                  "trailing": "10:42",
+                  "badge": "Neu"
+                },
+                {
+                  "title": "Familiengruppe",
+                  "subtitle": "Du: Abgemacht!",
+                  "trailing": "10:35"
+                }
+              ]
+            }
+          ]
+        },
+        "last-message": {
+          "name": "WhatsApp — Letzte Nachricht",
+          "description": "Zuletzt empfangene Nachricht",
+          "galleryPreview": [
+            {
+              "type": "list",
+              "items": [
+                {
+                  "title": "Marina Costa",
+                  "subtitle": "Du: Abgemacht, bis morgen!",
+                  "trailing": "10:42"
+                }
+              ]
+            }
+          ]
         }
       }
     },
@@ -438,6 +1220,23 @@
         },
         "message_status": {
           "label": "Stato del messaggio aggiornato"
+        },
+        "presence_update": {
+          "label": "Presenza del contatto aggiornata",
+          "fields": {
+            "jid": {
+              "label": "Contatto"
+            },
+            "online": {
+              "label": "Online"
+            },
+            "lastSeen": {
+              "label": "Visto per ultimo"
+            }
+          }
+        },
+        "presence_privacy_updated": {
+          "label": "Privacy della presenza modificata"
         }
       },
       "tools": {
@@ -468,6 +1267,131 @@
         "show_connection_qr": {
           "label": "Mostra QR di connessione",
           "description": "Mostra una scheda con il codice QR per connettere WhatsApp"
+        },
+        "media_path_policy": {
+          "label": "Politica percorso multimediale",
+          "description": "Hook interno di politica: decide se l'invio di un'immagine da fuori l'estensione richiede la conferma dell'utente. Chiamato automaticamente dall'host; non usarlo direttamente."
+        },
+        "set_default_contact": {
+          "label": "Imposta contatto predefinito",
+          "description": "Imposta il contatto predefinito per precompilare il campo «a chi» delle azioni."
+        },
+        "get_default_contact": {
+          "label": "Ottieni contatto predefinito",
+          "description": "Restituisce il contatto predefinito configurato."
+        },
+        "get_conversation": {
+          "label": "Ottieni conversazione",
+          "description": "Ottiene la cronologia dei messaggi di un contatto o gruppo specifico."
+        },
+        "mark_conversation_read": {
+          "label": "Segna conversazione come letta",
+          "description": "Segna i messaggi di un contatto o gruppo come letti (cancella l'avviso di nuovo messaggio)."
+        },
+        "get_unread": {
+          "label": "Ottieni non letti",
+          "description": "Elenca i JID con messaggi non letti (punto di avviso attivo)."
+        },
+        "set_contact_name": {
+          "label": "Imposta nome personalizzato",
+          "description": "Imposta un nome personalizzato per un contatto (migliora il contesto dell'LLM)."
+        },
+        "sync_contacts": {
+          "label": "Sincronizza contatti",
+          "description": "Forza una risincronizzazione dei contatti WhatsApp con il telefono. Da usare quando i contatti mancano, sono incompleti o non aggiornati. Restituisce il numero di contatti dopo la sincronizzazione."
+        },
+        "get_avatars": {
+          "label": "Ottieni avatar",
+          "description": "Recupera le foto profilo per un elenco di JID (contatti o gruppi)."
+        },
+        "get_presence": {
+          "label": "Vedi online e ultimo accesso",
+          "description": "Restituisce se i contatti sono online e l'ora dell'ultimo accesso. Restituisce solo i campi consentiti dalle regole di privacy dell'estensione (Tutti, I miei contatti, Eccetto..., Nessuno)."
+        },
+        "get_group_presence": {
+          "label": "Vedi quanti partecipanti del gruppo sono online",
+          "description": "Conta quanti partecipanti del gruppo sono online ora (e restituisce la presenza di ciascuno quando le regole di privacy lo consentono)."
+        },
+        "get_presence_privacy": {
+          "label": "Consulta privacy della presenza",
+          "description": "Mostra le regole locali di presenza (online e ultimo accesso) e le categorie di privacy WhatsApp dell'account collegato."
+        },
+        "set_presence_privacy": {
+          "label": "Modifica privacy della presenza",
+          "description": "Modifica le regole di visibilità della presenza. Modalità: all (Tutti), contacts (I miei contatti), except (I miei contatti eccetto...), none (Nessuno). Accetta una policy completa, feature+rule o contact+feature+rule per le eccezioni per contatto."
+        },
+        "open_document": {
+          "label": "Apri documento",
+          "description": "Apre un documento ricevuto nell'app predefinita del computer (Word per .docx, Acrobat/browser per .pdf)."
+        },
+        "get_wa_contacts": {
+          "label": "Ottieni contatti WhatsApp",
+          "description": "Elenca i contatti WhatsApp importati dal telefono."
+        },
+        "get_wa_groups": {
+          "label": "Ottieni gruppi WhatsApp",
+          "description": "Elenca i gruppi WhatsApp sincronizzati."
+        },
+        "get_group_participants": {
+          "label": "Ottieni partecipanti del gruppo",
+          "description": "Elenca i partecipanti di un gruppo WhatsApp con nomi e foto."
+        },
+        "delete_message": {
+          "label": "Cancella cronologia",
+          "description": "Cancella tutti i messaggi di un contatto o gruppo dalla cronologia."
+        },
+        "send_reaction": {
+          "label": "Invia reazione",
+          "description": "Invia o rimuove una reazione emoji su un messaggio WhatsApp."
+        },
+        "send_voice_note": {
+          "label": "Invia nota vocale (TTS)",
+          "description": "Sintetizza il testo in audio con il TTS configurato in MomAI e lo invia come messaggio vocale o audio a un contatto o gruppo WhatsApp."
+        }
+      },
+      "widgets": {
+        "unread": {
+          "name": "WhatsApp — Non lette",
+          "description": "Conversazioni con messaggi non letti",
+          "galleryPreview": [
+            {
+              "type": "metric",
+              "label": "Conversazioni non lette",
+              "value": "3"
+            },
+            {
+              "type": "list",
+              "items": [
+                {
+                  "title": "Marina Costa",
+                  "subtitle": "Arrivo tra 10 minuti",
+                  "trailing": "10:42",
+                  "badge": "Nuova"
+                },
+                {
+                  "title": "Gruppo Famiglia",
+                  "subtitle": "Tu: Va bene!",
+                  "trailing": "10:35"
+                }
+              ]
+            }
+          ]
+        },
+        "last-message": {
+          "name": "WhatsApp — Ultimo messaggio",
+          "description": "Ultimo messaggio ricevuto",
+          "galleryPreview": [
+            {
+              "type": "list",
+              "items": [
+                {
+                  "title": "Marina Costa",
+                  "subtitle": "Tu: Va bene, a domani!",
+                  "trailing": "10:42"
+                }
+              ]
+            }
+          ]
         }
       }
     }
