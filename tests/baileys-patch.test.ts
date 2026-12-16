@@ -49,6 +49,27 @@ describe('baileys dependency pin (item 22)', () => {
     expect(patch).toContain('assertSessions')
   })
 
+  it('uses bounded parallel batches instead of sequential per-JID encryption', () => {
+    const patch = fs.readFileSync(
+      path.join(root, 'patches/@whiskeysockets__baileys.patch'),
+      'utf8'
+    )
+    expect(patch).toContain('Promise.allSettled')
+    expect(patch).toContain('MAX_GROUP_ENCRYPT_CONCURRENCY')
+    expect(patch).toContain('runLimited')
+  })
+
+  it('fails the group send instead of reporting success when nobody can decrypt', () => {
+    const patch = fs.readFileSync(
+      path.join(root, 'patches/@whiskeysockets__baileys.patch'),
+      'utf8'
+    )
+    expect(patch).not.toContain('group send will not deliver')
+    expect(patch).toContain('no participant device could be encrypted')
+    expect(patch).toContain('no reachable participant sessions')
+    expect(patch).toContain('partial group sender-key distribution')
+  })
+
   it('keeps LID device servers in the direct-send path', () => {
     const patch = fs.readFileSync(
       path.join(root, 'patches/@whiskeysockets__baileys.patch'),

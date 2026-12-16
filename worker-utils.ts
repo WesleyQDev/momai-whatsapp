@@ -14,6 +14,62 @@ const MAX_ATTACHMENTS_PER_SEND = 5
 const MAX_MESSAGE_CHARS = 4096
 const SEND_RATE_WINDOW_MS = 10 * 1000
 const SEND_RATE_MAX_PER_WINDOW = 15
+const MAX_TTS_TEXT_CHARS = 4096
+const MAX_TTS_JSON_BYTES = 24 * 1024 * 1024
+const MAX_GIF_JSON_BYTES = 2 * 1024 * 1024
+const MAX_REMOTE_MEDIA_REDIRECTS = 3
+
+// Destination JID domains accepted by outbound tools. Anything else (status
+// broadcast, newsletters, arbitrary "@host") is rejected before Baileys sees it.
+const ALLOWED_SEND_JID_DOMAINS = new Set(['s.whatsapp.net', 'lid', 'g.us'])
+
+// Documents received and opened by the extension are limited to inert,
+// user-openable formats. Executables, scripts and link files never pass,
+// regardless of the mimetype the sender claims.
+const SAFE_DOCUMENT_EXTENSIONS = new Set([
+  '.pdf', '.txt', '.csv', '.tsv', '.md', '.json', '.xml', '.rtf', '.log',
+  '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx',
+  '.odt', '.ods', '.odp',
+  '.zip', '.7z', '.rar',
+  '.png', '.jpg', '.jpeg', '.webp', '.gif',
+  '.mp3', '.wav', '.ogg', '.flac', '.m4a', '.mp4', '.webm', '.mov', '.3gp',
+  '.epub'
+])
+const DANGEROUS_DOCUMENT_EXTENSIONS = new Set([
+  '.exe', '.bat', '.cmd', '.com', '.scr', '.pif', '.lnk', '.hta', '.vbs', '.vbe',
+  '.js', '.jse', '.mjs', '.cjs', '.ws', '.wsf', '.wsh', '.msi', '.msp', '.cpl',
+  '.jar', '.ps1', '.ps1xml', '.ps2', '.psc1', '.psc2', '.reg', '.scf', '.inf',
+  '.url', '.iso', '.img', '.vhd', '.vhdx', '.app', '.appx', '.msix', '.dll',
+  '.sys', '.drv', '.ocx', '.gadget', '.msc', '.mof', '.sh', '.bash', '.zsh',
+  '.py', '.rb', '.pl', '.php'
+])
+const DOCUMENT_EXT_BY_MIME = {
+  'application/pdf': '.pdf',
+  'text/plain': '.txt',
+  'text/csv': '.csv',
+  'text/markdown': '.md',
+  'application/json': '.json',
+  'application/rtf': '.rtf',
+  'application/msword': '.doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
+  'application/vnd.ms-excel': '.xls',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
+  'application/vnd.ms-powerpoint': '.ppt',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx',
+  'application/vnd.oasis.opendocument.text': '.odt',
+  'application/vnd.oasis.opendocument.spreadsheet': '.ods',
+  'application/vnd.oasis.opendocument.presentation': '.odp',
+  'application/zip': '.zip',
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+  'audio/ogg': '.ogg',
+  'audio/mpeg': '.mp3',
+  'audio/wav': '.wav',
+  'video/mp4': '.mp4',
+  'video/webm': '.webm'
+}
 
 /**
  * Races a promise against a timeout. Sempre limpa o timer depois que o race
@@ -77,6 +133,39 @@ function friendlySendError(message, contact) {
     return `O envio para "${target}" demorou demais (timeout de rede). Tente novamente.`
   }
   return m
+}
+
+/**
+ * Classifies a Baileys `sendMessage` rejection for retry safety. Timeouts and
+ * unknown errors are uncertain (the stanza may already be on the wire), so
+ * they must never be retried — otherwise the contact gets duplicates.
+ * Permanent 4xx/validation errors are also not retried. Only failures that
+ * happen before transmission (missing/pre-key sessions) are safe to retry.
+ */
+function classifySendError(err) {
+  const message = String(err?.message || err || '')
+  const status = Number(
+    err?.data?.statusCode ?? err?.output?.statusCode ?? err?.statusCode ?? NaN
+  )
+  if (err?.name === 'AbortError' || err?.code === 'ABORT_ERR' || /timeout|timed out|tempo esgotado/i.test(message)) {
+    return { retryable: false, uncertain: true, permanent: false, reason: 'timeout' }
+  }
+  if (
+    /not-acceptable|invalid contact|not registered|não registrado|forbidden|unauthorized|not authorized|bad request|item-not-found/i.test(
+      message
+    ) ||
+    (Number.isFinite(status) && status >= 400 && status < 500)
+  ) {
+    return { retryable: false, uncertain: false, permanent: true, reason: 'permanent' }
+  }
+  if (/no sessions|no matching sessions|session error|prekey|pre-key/i.test(message)) {
+    return { retryable: true, uncertain: false, permanent: false, reason: 'pre-send-session' }
+  }
+  return { retryable: false, uncertain: true, permanent: false, reason: 'unknown-uncertain' }
+}
+
+function isSafeRetrySendError(err) {
+  return classifySendError(err).retryable
 }
 
 /**
@@ -154,10 +243,75 @@ function _decodeB64(b64, label, maxBytes = MAX_IMAGE_BYTES) {
   return Buffer.from(b64, 'base64')
 }
 
+function _parseIpv6Groups(hostname) {
+  let host = String(hostname || '').trim().toLowerCase()
+  if (!host.includes(':')) return null
+  if (host.includes('%')) return null
+  let tailGroups = []
+  const embeddedV4 = host.match(/(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (embeddedV4) {
+    const parts = embeddedV4.slice(1).map((part) => Number(part))
+    if (parts.some((part) => part > 255)) return null
+    tailGroups = [(parts[0] << 8) | parts[1], (parts[2] << 8) | parts[3]]
+    host = host.slice(0, -embeddedV4[0].length).replace(/:$/, '')
+  }
+  const sides = host.split('::')
+  if (sides.length > 2) return null
+  const parseGroups = (side) =>
+    side
+      ? side.split(':').map((part) => (/^[0-9a-f]{1,4}$/i.test(part) ? parseInt(part, 16) : NaN))
+      : []
+  const left = parseGroups(sides[0])
+  if (left.some((n) => Number.isNaN(n))) return null
+  if (sides.length === 1) {
+    const groups = [...left, ...tailGroups]
+    return groups.length === 8 ? groups : null
+  }
+  const right = parseGroups(sides[1])
+  if (right.some((n) => Number.isNaN(n))) return null
+  const explicit = left.length + right.length + tailGroups.length
+  if (explicit > 7) return null // "::" must compress at least one group
+  const groups = [
+    ...left,
+    ...Array(8 - explicit).fill(0),
+    ...right,
+    ...tailGroups
+  ]
+  return groups.length === 8 ? groups : null
+}
+
+function _ipv4FromGroups(high, low) {
+  return `${(high >> 8) & 255}.${high & 255}.${(low >> 8) & 255}.${low & 255}`
+}
+
+function _isPrivateIpv6(host) {
+  const groups = _parseIpv6Groups(host)
+  if (!groups) {
+    // Malformed IPv6 literal: fail closed instead of letting it through.
+    return host.includes(':')
+  }
+  const allZero = groups.every((g) => g === 0)
+  if (allZero) return true // ::
+  if (groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1) return true // ::1
+  // IPv4-mapped (::ffff:a.b.c.d and ::ffff:7f00:1) and IPv4-compatible.
+  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
+    return isPrivateNetworkHost(_ipv4FromGroups(groups[6], groups[7]))
+  }
+  if (groups.slice(0, 6).every((g) => g === 0)) {
+    return isPrivateNetworkHost(_ipv4FromGroups(groups[6], groups[7]))
+  }
+  const first = groups[0]
+  if ((first & 0xffc0) === 0xfe80) return true // link-local fe80::/10
+  if ((first & 0xfe00) === 0xfc00) return true // unique local fc00::/7
+  if ((first & 0xff00) === 0xff00) return true // multicast ff00::/8
+  return false
+}
+
 /**
  * True for hostnames that must never be fetched by the extension: loopback,
  * link-local, private ranges, CGNAT, `.local` names and cloud metadata. Covers
- * literal IPv4/IPv6 and hostnames; DNS rebinding is out of scope here.
+ * literal IPv4/IPv6 (including mapped/hex forms) and hostnames; DNS resolved
+ * addresses are validated separately before downloads.
  */
 function isPrivateNetworkHost(hostname) {
   const host = String(hostname || '')
@@ -179,20 +333,15 @@ function isPrivateNetworkHost(hostname) {
     if (a === 100 && b >= 64 && b <= 127) return true
     return false
   }
-  if (host.includes(':')) {
-    if (host === '::' || host === '::1') return true
-    if (/^fe[89ab]/.test(host)) return true
-    if (/^f[cd]/.test(host)) return true
-    const mapped = host.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/)
-    if (mapped) return isPrivateNetworkHost(mapped[1])
-  }
+  if (host.includes(':')) return _isPrivateIpv6(host)
   return false
 }
 
 /**
- * Accepts only https URLs pointing at public hosts. Used before handing a
- * media URL to Baileys (which downloads it) or returning it to the UI.
- * Returns null when the URL is invalid, not https or points at the local
+ * Accepts only https URLs pointing at public hosts on the default port and
+ * without embedded credentials. Used before handing a media URL to Baileys
+ * (which downloads it) or returning it to the UI. Returns null when the URL
+ * is invalid, not https, carries userinfo/custom port or points at the local
  * network (item 17).
  */
 function sanitizeRemoteMediaUrl(raw) {
@@ -204,8 +353,210 @@ function sanitizeRemoteMediaUrl(raw) {
     return null
   }
   if (parsed.protocol !== 'https:') return null
+  if (parsed.username || parsed.password) return null
+  if (parsed.port && parsed.port !== '443') return null
+  if (!parsed.hostname) return null
   if (isPrivateNetworkHost(parsed.hostname)) return null
   return parsed.toString()
+}
+
+function isLoopbackHost(hostname) {
+  const host = String(hostname || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+  if (!host) return false
+  if (host === 'localhost' || host.endsWith('.localhost')) return true
+  if (/^127(\.\d{1,3}){3}$/.test(host)) return true
+  if (host.includes(':')) {
+    const groups = _parseIpv6Groups(host)
+    if (!groups) return false
+    if (groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1) return true
+    if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
+      return isLoopbackHost(_ipv4FromGroups(groups[6], groups[7]))
+    }
+    return false
+  }
+  return false
+}
+
+/**
+ * Validates the MomAI API base URL before attaching the session token:
+ * HTTPS anywhere, or plain HTTP only on loopback. Credentials in the URL are
+ * rejected. Returns the normalized base URL without a trailing slash, or null.
+ */
+function normalizeAllowedApiBaseUrl(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return null
+  let parsed
+  try {
+    parsed = new URL(raw.trim())
+  } catch {
+    return null
+  }
+  if (parsed.username || parsed.password) return null
+  if (parsed.protocol === 'https:') {
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`
+  }
+  if (parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname)) {
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`
+  }
+  return null
+}
+
+/**
+ * fetch() with a real AbortController timeout (unlike withTimeout, which only
+ * races the promise and leaves the socket downloading in the background).
+ * When a `consume` callback is provided, the timer stays armed until the body
+ * has been consumed/parsed too.
+ */
+async function fetchWithTimeout(fetchImpl, url, init: any = {}, timeoutMs = 15000, consume?) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const response = await fetchImpl(url, { ...init, signal: controller.signal })
+    if (typeof consume === 'function') return await consume(response)
+    return response
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * Reads a Response body into a Buffer while enforcing a hard byte ceiling.
+ * Works with fetch Response streams and with lightweight test doubles
+ * exposing arrayBuffer()/text().
+ */
+async function readResponseBufferWithLimit(response, maxBytes, label = 'resposta') {
+  const limit = Number(maxBytes) || 0
+  const declared = Number(response?.headers?.get?.('content-length'))
+  if (limit > 0 && Number.isFinite(declared) && declared > limit) {
+    throw new Error(`${label} muito grande (${declared} bytes > ${limit}).`)
+  }
+  const body = response?.body
+  if (body && typeof body.getReader === 'function') {
+    const reader = body.getReader()
+    const chunks = []
+    let total = 0
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value)
+        total += chunk.length
+        if (limit > 0 && total > limit) {
+          try {
+            await reader.cancel()
+          } catch {}
+          throw new Error(`${label} muito grande (máx. ${limit} bytes).`)
+        }
+        chunks.push(chunk)
+      }
+    } finally {
+      try {
+        reader.releaseLock?.()
+      } catch {}
+    }
+    return Buffer.concat(chunks, total)
+  }
+  if (typeof response?.arrayBuffer === 'function') {
+    const buffer = Buffer.from(await response.arrayBuffer())
+    if (limit > 0 && buffer.length > limit) {
+      throw new Error(`${label} muito grande (${buffer.length} bytes > ${limit}).`)
+    }
+    return buffer
+  }
+  const text = await response.text()
+  const buffer = Buffer.from(String(text || ''), 'utf8')
+  if (limit > 0 && buffer.length > limit) {
+    throw new Error(`${label} muito grande (${buffer.length} bytes > ${limit}).`)
+  }
+  return buffer
+}
+
+async function readResponseJsonWithLimit(response, maxBytes, label = 'resposta') {
+  const buffer = await readResponseBufferWithLimit(response, maxBytes, label)
+  return JSON.parse(buffer.toString('utf8'))
+}
+
+async function resolvePublicMediaHost(hostname, lookupImpl) {
+  const host = String(hostname || '').replace(/^\[|\]$/g, '')
+  if (isPrivateNetworkHost(host)) {
+    throw new Error('mídia remota: host aponta para a rede local')
+  }
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) return
+  const lookup =
+    typeof lookupImpl === 'function'
+      ? lookupImpl
+      : async (name: string) => require('dns').promises.lookup(name, { all: true, verbatim: true })
+  let records
+  try {
+    records = await lookup(host, { all: true })
+  } catch (err: any) {
+    throw new Error(`mídia remota: falha ao resolver ${host}: ${err?.message || err}`)
+  }
+  const list = Array.isArray(records) ? records : records ? [records] : []
+  if (list.length === 0) throw new Error(`mídia remota: host ${host} não resolvido`)
+  for (const record of list) {
+    const address = typeof record === 'string' ? record : record?.address
+    if (!address || isPrivateNetworkHost(address)) {
+      throw new Error(`mídia remota: ${host} resolve para endereço privado`)
+    }
+  }
+}
+
+/**
+ * Downloads a remote media URL with DNS validation on every hop, manual
+ * redirect validation (no credential-bearing or private redirects), numeric
+ * port allowlist (already enforced by sanitizeRemoteMediaUrl) and a hard byte
+ * ceiling enforced while streaming. Returns a Buffer capped at `maxBytes`.
+ */
+async function downloadRemoteMediaBuffer(rawUrl, maxBytes, opts: any = {}) {
+  const sanitize = opts.sanitizeUrl || sanitizeRemoteMediaUrl
+  const fetchImpl = opts.fetchImpl || globalThis.fetch
+  if (typeof fetchImpl !== 'function') throw new Error('mídia remota: fetch indisponível')
+  const timeoutMs = Number(opts.timeoutMs) || 15000
+  const maxRedirects = Number.isFinite(Number(opts.maxRedirects))
+    ? Number(opts.maxRedirects)
+    : MAX_REMOTE_MEDIA_REDIRECTS
+  let current = sanitize(rawUrl)
+  if (!current) throw new Error('mídia remota: URL inválida, insegura ou não permitida')
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    for (let hop = 0; hop <= maxRedirects; hop++) {
+      const parsed = new URL(current)
+      await resolvePublicMediaHost(parsed.hostname, opts.lookupImpl)
+      const response = await fetchImpl(current, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: opts.headers || {}
+      })
+      const status = Number(response?.status) || 0
+      if (status >= 300 && status < 400) {
+        const location = response?.headers?.get?.('location')
+        if (!location) throw new Error('mídia remota: redirecionamento sem destino')
+        if (hop === maxRedirects) throw new Error('mídia remota: redirecionamentos demais')
+        const nextUrl = new URL(location, current).toString()
+        current = sanitize(nextUrl)
+        if (!current) throw new Error('mídia remota: redirecionamento não permitido')
+        continue
+      }
+      if (!response?.ok) {
+        throw new Error(`mídia remota: HTTP ${status || 'erro'}`)
+      }
+      const buffer = await readResponseBufferWithLimit(response, maxBytes, opts.label || 'mídia remota')
+      return { buffer, contentType: response?.headers?.get?.('content-type') || '', finalUrl: current }
+    }
+    throw new Error('mídia remota: redirecionamentos demais')
+  } catch (err: any) {
+    if (err && (err.name === 'AbortError' || err.code === 'ABORT_ERR')) {
+      throw new Error('mídia remota: tempo esgotado')
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /**
@@ -218,6 +569,34 @@ function isPathInside(filePath, baseDir) {
   const resolved = path.resolve(filePath)
   const base = path.resolve(baseDir)
   return resolved === base || resolved.startsWith(base + path.sep)
+}
+
+/**
+ * True when `filePath` is exactly one of the host-approved paths or lives
+ * inside one of the host-approved folders. Approval is per call, never derived
+ * from the conversation/thread context.
+ */
+function isPathApproved(filePath, approvedPaths) {
+  if (typeof filePath !== 'string' || !filePath.trim()) return false
+  if (!Array.isArray(approvedPaths) || approvedPaths.length === 0) return false
+  const path = require('path')
+  const fsSync = require('fs')
+  const resolved = path.resolve(stripPathQuotes(filePath))
+  return approvedPaths.some((approvedRaw) => {
+    if (typeof approvedRaw !== 'string' || !approvedRaw.trim()) return false
+    const rawTrimmed = stripPathQuotes(approvedRaw)
+    const approved = path.resolve(rawTrimmed)
+    if (resolved === approved) return true
+    let isDir = /[\\/]$/.test(rawTrimmed)
+    if (!isDir) {
+      try {
+        isDir = fsSync.statSync(approved).isDirectory()
+      } catch {
+        isDir = false
+      }
+    }
+    return isDir && resolved.startsWith(approved + path.sep)
+  })
 }
 
 /**
@@ -293,19 +672,19 @@ function looksLikeImagePath(value) {
 }
 
 /**
- * Reads an image sent by path. Inside the extension storage the legacy
- * confined contract applies; outside it, the read only happens when the host
- * already asked the user for this call (`allowExternal` — the worker sets it
- * from the interactive threadId), and even then only image extensions within
- * the size cap are accepted.
+ * Reads an image sent by path. Inside the extension storage the confined
+ * contract applies. Outside it, the file is only read when its exact path (or
+ * a folder containing it) was explicitly approved by the host for this call
+ * (`opts.approvedImagePaths`), and even then only image extensions within the
+ * size cap are accepted. `threadId` is never treated as consent.
  */
 function readImageFile(filePath, opts: any = {}) {
   const allowedFileBase = typeof opts.allowedFileBase === 'string' ? opts.allowedFileBase : ''
   const maxBytes = Number(opts.maxBytes) || MAX_IMAGE_BYTES
   const target = stripPathQuotes(filePath)
   if (!isPathInside(target, allowedFileBase)) {
-    if (opts.allowExternal !== true) {
-      // Legacy refusal path (kept for automations and non-interactive calls).
+    if (!isPathApproved(target, opts.approvedImagePaths)) {
+      // Confined refusal/error path for unapproved external files.
       return readConfinedFile(target, allowedFileBase, maxBytes, 'imagem')
     }
     const path = require('path')
@@ -445,9 +824,8 @@ function pruneMediaDirectories(
  * `opts.allowedFileBase` confines path-based media to the extension storage
  * dir: the LLM/automations may reference files already saved by the extension,
  * never arbitrary paths from the machine (item 2). Image paths outside it are
- * only read when the host already asked the user (`opts.allowExternalImagePaths`
- * — set from the interactive thread), so a print produced by another extension
- * can be sent with consent instead of failing.
+ * only read when the host explicitly approved the path/folder for this call
+ * (`opts.approvedImagePaths`), never from conversation/thread context.
  */
 function buildMessageContent(message, image, sticker = null, gif = null, document = null, opts: any = {}) {
   const allowedFileBase = typeof opts.allowedFileBase === 'string' ? opts.allowedFileBase : ''
@@ -464,13 +842,16 @@ function buildMessageContent(message, image, sticker = null, gif = null, documen
     ) {
       buffer = _decodeB64(sticker, 'sticker', MAX_STICKER_BYTES)
     } else if (typeof sticker === 'string') {
-      buffer = readConfinedFile(sticker, allowedFileBase, MAX_STICKER_BYTES, 'sticker')
-      if (!buffer) {
+      if (/^https?:\/\//i.test(sticker.trim())) {
         const safeUrl = sanitizeRemoteMediaUrl(sticker)
         if (!safeUrl) {
           throw new Error('sticker inválida: use data URI, base64, arquivo da extensão ou URL https pública')
         }
         return { sticker: { url: safeUrl } }
+      }
+      buffer = readConfinedFile(sticker, allowedFileBase, MAX_STICKER_BYTES, 'sticker')
+      if (!buffer) {
+        throw new Error('sticker inválida: use data URI, base64, arquivo da extensão ou URL https pública')
       }
     }
     if (buffer) {
@@ -619,7 +1000,7 @@ function buildMessageContent(message, image, sticker = null, gif = null, documen
     buffer = readImageFile(image, {
       allowedFileBase,
       maxBytes: MAX_IMAGE_BYTES,
-      allowExternal: opts.allowExternalImagePaths === true
+      approvedImagePaths: Array.isArray(opts.approvedImagePaths) ? opts.approvedImagePaths : []
     })
     imageMimetype = imageMimeForPath(image)
   } else {
@@ -640,6 +1021,259 @@ function sanitizeMediaFilename(input, fallback = 'media') {
     .replace(/[^A-Za-z0-9._-]/g, '')
     .replace(/^\.+/, '')
   return cleaned || String(fallback)
+}
+
+/**
+ * Deterministic filename stem for one incoming media message scoped by
+ * chat + sender + message id. Prevent collisions between chats/senders that
+ * reuse the same message id and between documents with common names (the
+ * sender's filename is displayName only).
+ */
+function mediaDedupeBaseName(msg) {
+  const key = msg?.key || {}
+  const id = String(key.id || '').trim()
+  if (!id) return ''
+  const chat = String(key.remoteJid || '')
+  const sender = String(key.participant || key.senderJid || (key.fromMe ? 'me' : ''))
+  const digest = require('crypto')
+    .createHash('sha256')
+    .update(`${chat}|${sender}|${id}`)
+    .digest('hex')
+    .slice(0, 12)
+  const safeId = sanitizeMediaFilename(id, 'media')
+  return `${safeId}-${digest}`
+}
+
+function _bufferStartsWith(buffer, bytes, offset = 0) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < offset + bytes.length) return false
+  for (let i = 0; i < bytes.length; i++) {
+    if (buffer[offset + i] !== bytes[i]) return false
+  }
+  return true
+}
+
+function _bufferAscii(buffer, offset, length) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < offset + length) return ''
+  return buffer.slice(offset, offset + length).toString('ascii')
+}
+
+/**
+ * Identifies well-known file signatures. Returns `{ kind, ext }` or null.
+ * Dangerous executable/script/link signatures are reported as kind
+ * 'dangerous' and must never be opened or kept with an executable extension.
+ */
+function detectFileSignature(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 4) return null
+  if (_bufferStartsWith(buffer, [0x4d, 0x5a])) return { kind: 'dangerous', ext: '.exe' } // MZ
+  if (_bufferStartsWith(buffer, [0x7f, 0x45, 0x4c, 0x46])) {
+    return { kind: 'dangerous', ext: '.elf' }
+  }
+  if (
+    _bufferStartsWith(buffer, [0xfe, 0xed, 0xfa, 0xce]) ||
+    _bufferStartsWith(buffer, [0xfe, 0xed, 0xfa, 0xcf]) ||
+    _bufferStartsWith(buffer, [0xcf, 0xfa, 0xed, 0xfe]) ||
+    _bufferStartsWith(buffer, [0xce, 0xfa, 0xed, 0xfe])
+  ) {
+    return { kind: 'dangerous', ext: '.macho' }
+  }
+  if (buffer[0] === 0x23 && buffer[1] === 0x21) return { kind: 'dangerous', ext: '.script' }
+  if (
+    buffer.length >= 8 &&
+    _bufferStartsWith(buffer, [0x4c, 0x00, 0x00, 0x00, 0x01, 0x14, 0x02, 0x00])
+  ) {
+    return { kind: 'dangerous', ext: '.lnk' }
+  }
+  if (_bufferAscii(buffer, 0, 4).startsWith('%PDF')) return { kind: 'document', ext: '.pdf' }
+  if (_bufferStartsWith(buffer, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
+    return { kind: 'image', ext: '.png' }
+  }
+  if (_bufferStartsWith(buffer, [0xff, 0xd8, 0xff])) return { kind: 'image', ext: '.jpg' }
+  if (_bufferAscii(buffer, 0, 6).startsWith('GIF8')) return { kind: 'image', ext: '.gif' }
+  if (_bufferAscii(buffer, 0, 4) === 'RIFF') {
+    if (_bufferAscii(buffer, 8, 4) === 'WEBP') return { kind: 'image', ext: '.webp' }
+    if (_bufferAscii(buffer, 8, 4) === 'WAVE') return { kind: 'audio', ext: '.wav' }
+  }
+  if (_bufferAscii(buffer, 0, 4) === 'OggS') return { kind: 'audio', ext: '.ogg' }
+  if (
+    _bufferAscii(buffer, 0, 3) === 'ID3' ||
+    _bufferStartsWith(buffer, [0xff, 0xfb]) ||
+    _bufferStartsWith(buffer, [0xff, 0xf3]) ||
+    _bufferStartsWith(buffer, [0xff, 0xf2])
+  ) {
+    return { kind: 'audio', ext: '.mp3' }
+  }
+  if (_bufferAscii(buffer, 0, 4) === 'fLaC') return { kind: 'audio', ext: '.flac' }
+  if (
+    _bufferStartsWith(buffer, [0x50, 0x4b, 0x03, 0x04]) ||
+    _bufferStartsWith(buffer, [0x50, 0x4b, 0x05, 0x06]) ||
+    _bufferStartsWith(buffer, [0x50, 0x4b, 0x07, 0x08])
+  ) {
+    return { kind: 'archive', ext: '.zip' }
+  }
+  if (_bufferStartsWith(buffer, [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])) {
+    return { kind: 'ole', ext: '.doc' }
+  }
+  if (_bufferStartsWith(buffer, [0x1a, 0x45, 0xdf, 0xa3])) return { kind: 'video', ext: '.webm' }
+  if (_bufferAscii(buffer, 4, 4) === 'ftyp') {
+    const brand = _bufferAscii(buffer, 8, 4).toLowerCase()
+    if (brand.startsWith('qt')) return { kind: 'video', ext: '.mov' }
+    if (brand.includes('3gp')) return { kind: 'video', ext: '.3gp' }
+    return { kind: 'video', ext: '.mp4' }
+  }
+  return null
+}
+
+function detectImageExtension(buffer, mimetype = '') {
+  const sig = detectFileSignature(buffer)
+  if (sig && ['image'].includes(sig.kind) && sig.ext !== '.gif') return sig.ext
+  if (sig && sig.ext === '.gif') return '.gif'
+  const mime = String(mimetype || '').toLowerCase()
+  if (mime.includes('png')) return '.png'
+  if (mime.includes('webp')) return '.webp'
+  if (mime.includes('gif')) return '.gif'
+  return '.jpg'
+}
+
+function detectVideoExtension(buffer, mimetype = '') {
+  const sig = detectFileSignature(buffer)
+  if (sig && sig.kind === 'video') return sig.ext
+  const mime = String(mimetype || '').toLowerCase()
+  if (mime.includes('3gpp')) return '.3gp'
+  if (mime.includes('quicktime')) return '.mov'
+  if (mime.includes('webm')) return '.webm'
+  return '.mp4'
+}
+
+function detectAudioExtension(buffer, mimetype = '') {
+  const sig = detectFileSignature(buffer)
+  if (sig && sig.kind === 'audio') return sig.ext
+  const mime = String(mimetype || '').toLowerCase()
+  if (mime.includes('mpeg') || mime.includes('mp3')) return '.mp3'
+  if (mime.includes('wav')) return '.wav'
+  if (mime.includes('mp4') || mime.includes('m4a')) return '.m4a'
+  if (mime.includes('flac')) return '.flac'
+  return '.ogg'
+}
+
+function isSafeDocumentExtension(ext) {
+  const normalized = String(ext || '').trim().toLowerCase()
+  if (!normalized.startsWith('.')) return false
+  if (DANGEROUS_DOCUMENT_EXTENSIONS.has(normalized)) return false
+  return SAFE_DOCUMENT_EXTENSIONS.has(normalized)
+}
+
+function hasDangerousFileSignature(buffer) {
+  const sig = detectFileSignature(buffer)
+  return Boolean(sig && sig.kind === 'dangerous')
+}
+
+function _mimeToDocumentExt(mimetype) {
+  const mime = String(mimetype || '').split(';')[0].trim().toLowerCase()
+  return DOCUMENT_EXT_BY_MIME[mime] || ''
+}
+
+/**
+ * Chooses a safe, inert extension for a saved document. Content magic bytes
+ * win over the sender's filename/mimetype; dangerous executables/scripts/links
+ * are never preserved and always fall back to `.bin`.
+ */
+function resolveSafeDocumentExtension({ fileName = '', mimetype = '', buffer = null } = {}) {
+  const path = require('path')
+  const rawExt = path.extname(String(fileName || '')).toLowerCase()
+  const rawSafe = isSafeDocumentExtension(rawExt) ? rawExt : ''
+  const sig = Buffer.isBuffer(buffer) ? detectFileSignature(buffer) : null
+  if (sig && sig.kind === 'dangerous') return '.bin'
+  if (sig && sig.ext === '.zip') {
+    const zipDocs = new Set(['.docx', '.xlsx', '.pptx', '.odt', '.ods', '.odp', '.zip', '.epub'])
+    if (rawSafe && zipDocs.has(rawSafe)) return rawSafe
+    const byMime = _mimeToDocumentExt(mimetype)
+    if (byMime && zipDocs.has(byMime)) return byMime
+    return '.zip'
+  }
+  if (sig && sig.kind === 'ole') {
+    const oleDocs = new Set(['.doc', '.xls', '.ppt'])
+    if (rawSafe && oleDocs.has(rawSafe)) return rawSafe
+    const byMime = _mimeToDocumentExt(mimetype)
+    if (byMime && oleDocs.has(byMime)) return byMime
+    return '.doc'
+  }
+  if (sig && sig.ext && isSafeDocumentExtension(sig.ext)) return sig.ext
+  if (rawSafe) return rawSafe
+  const byMime = _mimeToDocumentExt(mimetype)
+  if (byMime && isSafeDocumentExtension(byMime)) return byMime
+  return '.bin'
+}
+
+function _toSafeLengthNumber(value) {
+  if (value == null) return 0
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0
+  }
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+    const parsed = Number(value.trim())
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0
+  }
+  if (typeof value === 'object') {
+    if (typeof value.toNumber === 'function') {
+      try {
+        return _toSafeLengthNumber(value.toNumber())
+      } catch {
+        return 0
+      }
+    }
+    if (typeof value.low === 'number') {
+      const low = value.low >>> 0
+      const high = Number(value.high) || 0
+      const total = high * 4294967296 + low
+      return Number.isFinite(total) && total > 0 ? Math.floor(total) : 0
+    }
+  }
+  return 0
+}
+
+/** Reads the declared media size (fileLength) from the message proto. */
+function getDeclaredMediaLength(mediaMessage) {
+  if (!mediaMessage || typeof mediaMessage !== 'object') return 0
+  return _toSafeLengthNumber(mediaMessage.fileLength)
+}
+
+function _mediaTooLargeError(label, maxBytes) {
+  const err: any = new Error(
+    `${label} muito grande: ${Math.round(maxBytes / 1024 / 1024)}MB (máx. ${Math.round(maxBytes / 1024 / 1024)}MB).`
+  )
+  err.code = 'MEDIA_TOO_LARGE'
+  return err
+}
+
+/**
+ * Consumes a media stream enforcing a hard byte ceiling while reading; unlike
+ * checking `buffer.length` afterwards, this stops the download immediately and
+ * destroys the underlying stream when the cap is exceeded.
+ */
+async function collectStreamWithLimit(stream, maxBytes, label = 'mídia') {
+  if (!stream) return null
+  const limit = Number(maxBytes) || 0
+  const chunks = []
+  let total = 0
+  try {
+    for await (const chunk of stream as any) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      total += buffer.length
+      if (limit > 0 && total > limit) {
+        const error = _mediaTooLargeError(label, limit)
+        try {
+          stream.destroy?.(error)
+        } catch {}
+        throw error
+      }
+      chunks.push(buffer)
+    }
+    return Buffer.concat(chunks, total)
+  } finally {
+    try {
+      if (stream && !stream.destroyed) stream.destroy?.()
+    } catch {}
+  }
 }
 
 /**
@@ -866,6 +1500,233 @@ function resolveJidForSending(contact, ctx: any = {}) {
   return jid
 }
 
+/** Accent/case/whitespace-insensitive key for exact recipient matching. */
+function normalizeRecipientName(value) {
+  return String(value == null ? '' : value)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** Canonical per-JID key for rate limiting (strips device suffix, lowercases). */
+function normalizeRateLimitKey(target) {
+  const raw = String(target || '').trim().toLowerCase()
+  if (!raw) return ''
+  if (raw.includes('@')) {
+    const [user, domain] = raw.split('@')
+    return `${user.split(':')[0]}@${domain}`
+  }
+  return raw.replace(/^\+/, '').replace(/\D/g, '') || raw
+}
+
+/** Only real WhatsApp chat destinations may receive outbound messages. */
+function isAllowedSendJid(jid) {
+  if (typeof jid !== 'string') return false
+  const trimmed = jid.trim()
+  if (!trimmed || /\s/.test(trimmed)) return false
+  const parts = trimmed.split('@')
+  if (parts.length !== 2) return false
+  const [user, domain] = parts
+  if (!user || !domain) return false
+  if (!ALLOWED_SEND_JID_DOMAINS.has(domain.toLowerCase())) return false
+  return /^[A-Za-z0-9._:-]+$/.test(user)
+}
+
+function _contactTargetJid(c) {
+  if (!c) return null
+  if (c.id && c.id.endsWith('@g.us')) return c.id
+  if (c.id && c.id.endsWith('@lid')) return c.lid || c.id
+  if (c.phone) {
+    const cleanPhone = String(c.phone).replace(/\D/g, '')
+    if (cleanPhone) return `${cleanPhone}@s.whatsapp.net`
+  }
+  if (c.id && c.id.endsWith('@s.whatsapp.net')) return c.id
+  return null
+}
+
+function _findWaContactByKeyOrDigits(waContacts, keyStr) {
+  if (!keyStr) return null
+  const cleanKey = String(keyStr).trim()
+  const rawDigits = cleanKey.replace(/\D/g, '')
+  return Object.values<any>(waContacts || {}).find(
+    (c) =>
+      c &&
+      (c.id === cleanKey ||
+        c.phone === cleanKey ||
+        c.lid === cleanKey ||
+        c.lid === `${cleanKey}@lid` ||
+        (rawDigits && c.phone && c.phone === rawDigits) ||
+        (rawDigits && c.id && c.id.split('@')[0] === rawDigits) ||
+        (rawDigits && c.lid && c.lid.split('@')[0] === rawDigits))
+  )
+}
+
+/**
+ * Collects every contact whose normalized name/phone matches exactly. Never
+ * falls back to substring matches: ambiguity is returned as a candidate list
+ * so the send path can fail instead of messaging the wrong person.
+ */
+function collectExactContactCandidates(contact, ctx: any = {}) {
+  const waContacts: any = ctx.waContacts || {}
+  const contactNames: any = ctx.contactNames || {}
+  const resolveDisplayName: any = ctx.resolveDisplayName || ((_c: any, jid: any) => jid)
+  const target = normalizeRecipientName(contact)
+  if (!target) return []
+  const found = new Map()
+  const add = (jid, label) => {
+    if (!jid || !isAllowedSendJid(jid) || found.has(jid)) return
+    found.set(jid, String(label || '').trim() || jid)
+  }
+
+  for (const [cId, c] of Object.entries<any>(waContacts)) {
+    if (!c || cId.endsWith('@lid')) continue
+    const targetJid = _contactTargetJid(c)
+    if (!targetJid) continue
+    const customName =
+      contactNames[cId] ||
+      (c.phone && contactNames[c.phone]) ||
+      (c.lid && contactNames[c.lid]) ||
+      (c.lid && contactNames[c.lid.split('@')[0]]) ||
+      ''
+    let resolvedLabel = ''
+    try {
+      resolvedLabel = String(resolveDisplayName(c, cId) || '')
+    } catch {
+      resolvedLabel = ''
+    }
+    const names = [
+      customName,
+      c.name,
+      c.notify,
+      c.verifiedName,
+      c.phone,
+      resolvedLabel
+    ]
+      .map((value) => normalizeRecipientName(value))
+      .filter(Boolean)
+    if (names.includes(target)) {
+      add(targetJid, c.name || customName || c.notify || c.verifiedName || resolvedLabel || targetJid)
+    }
+  }
+
+  for (const [key, name] of Object.entries<any>(contactNames)) {
+    if (normalizeRecipientName(name) !== target) continue
+    const matched = _findWaContactByKeyOrDigits(waContacts, key)
+    const phoneJid = _contactTargetJid(matched)
+    if (phoneJid) {
+      add(phoneJid, name || phoneJid)
+      continue
+    }
+    if (key.endsWith('@s.whatsapp.net')) {
+      add(key, name || key)
+      continue
+    }
+    const rawDigits = String(key).replace(/\D/g, '')
+    if (
+      rawDigits &&
+      !key.endsWith('@lid') &&
+      !rawDigits.startsWith('179') &&
+      !rawDigits.startsWith('211') &&
+      !rawDigits.startsWith('399') &&
+      rawDigits.length >= 10 &&
+      rawDigits.length <= 14
+    ) {
+      add(`${rawDigits}@s.whatsapp.net`, name || rawDigits)
+    }
+  }
+
+  return [...found.entries()].map(([jid, label]) => ({ jid, label }))
+}
+
+function findExactGroupCandidates(waContacts, name) {
+  const target = normalizeRecipientName(name)
+  if (!target) return []
+  const found = new Map()
+  for (const [key, c] of Object.entries<any>(waContacts || {})) {
+    if (!c) continue
+    const id = c.id && String(c.id).endsWith('@g.us') ? c.id : key.endsWith('@g.us') ? key : ''
+    if (!id || !isAllowedSendJid(id)) continue
+    const names = [c.name, c.notify, c.verifiedName]
+      .map((value) => normalizeRecipientName(value))
+      .filter((value) => value && value !== 'grupo')
+    if (names.includes(target)) {
+      if (!found.has(id)) {
+        found.set(id, String(c.name || c.notify || c.verifiedName || id).trim() || id)
+      }
+    }
+  }
+  return [...found.entries()].map(([jid, label]) => ({ jid, label }))
+}
+
+function _ambiguousRecipientResult(contact, candidates) {
+  const listed = candidates
+    .map((candidate) => `${candidate.label} (${candidate.jid})`)
+    .join(', ')
+  return {
+    ok: false,
+    ambiguous: true,
+    candidates: candidates.map((candidate) => candidate.jid),
+    error: `Destinatário ambíguo "${contact}": ${listed}. Use um nome mais específico ou o número/JID exato.`
+  }
+}
+
+/**
+ * Strict send-path resolver: exact normalized match only, ambiguity fails
+ * with the candidate list and only allowed WhatsApp JID domains pass.
+ * Unresolved names are returned without '@' so the caller can retry or try
+ * exact group-name resolution.
+ */
+function resolveRecipientForSending(contact, ctx: any = {}) {
+  const waContacts: any = ctx.waContacts || {}
+  if (!contact || typeof contact !== 'string' || contact.trim() === '') {
+    return { ok: false, error: 'Destinatário não informado.' }
+  }
+  const jid = contact.trim()
+
+  if (jid.endsWith('@g.us')) {
+    if (!isAllowedSendJid(jid)) {
+      return { ok: false, error: `JID de destino não permitido: "${contact}"` }
+    }
+    return { ok: true, jid }
+  }
+
+  if (jid.endsWith('@lid')) {
+    if (!isAllowedSendJid(jid)) {
+      return { ok: false, error: `JID de destino não permitido: "${contact}"` }
+    }
+    const phoneMatched =
+      Object.values<any>(waContacts).find((c) => c && c.lid === jid && c.id && !c.id.endsWith('@lid')) ||
+      Object.values<any>(waContacts).find((c) => c && c.lid === jid)
+    const phoneJid = _contactTargetJid(phoneMatched)
+    if (phoneJid && isAllowedSendJid(phoneJid)) return { ok: true, jid: phoneJid }
+    return { ok: true, jid }
+  }
+
+  const isJid = jid.includes('@')
+  const hasLetters = /[a-zA-Z\u00C0-\u024F\s]/.test(jid.split('@')[0])
+  if (!isJid || hasLetters) {
+    const candidates = collectExactContactCandidates(jid.split('@')[0], ctx)
+    if (candidates.length === 1) return { ok: true, jid: candidates[0].jid }
+    if (candidates.length > 1) return _ambiguousRecipientResult(contact, candidates)
+  }
+
+  if (isJid) {
+    if (!isAllowedSendJid(jid)) {
+      return { ok: false, error: `JID de destino não permitido: "${contact}"` }
+    }
+    return { ok: true, jid }
+  }
+
+  const digitsOnly = jid.replace(/\D/g, '')
+  if (digitsOnly && !/[a-zA-Z\u00C0-\u024F]/.test(jid)) {
+    return { ok: true, jid: `${digitsOnly}@s.whatsapp.net` }
+  }
+  // Raw name without match — caller decides between group lookup / retry.
+  return { ok: true, jid }
+}
+
 /**
  * Diz se um log de erro do Baileys é ruído benigno que não deve alarmar como
  * Error na UI de Logs.
@@ -941,6 +1802,7 @@ function resolveDocumentPath(storageDir, filename) {
   if (filename.includes('..')) return null
   if (!/^[\w\-. ]+$/u.test(filename)) return null
   const path = require('path')
+  if (!isSafeDocumentExtension(path.extname(filename))) return null
   const base = path.resolve(storageDir, 'documents')
   const resolved = path.resolve(base, filename)
   if (resolved !== base && !resolved.startsWith(base + path.sep)) return null
@@ -2368,6 +3230,8 @@ function createRepairBudget({ max = 2, windowMs = 60 * 60 * 1000 } = {}) {
 module.exports = {
   withTimeout,
   friendlySendError,
+  classifySendError,
+  isSafeRetrySendError,
   buildSendSuccessResult,
   normalizeJidUser,
   isDecryptFailureDetail,
@@ -2379,7 +3243,23 @@ module.exports = {
   buildConnectionQrCardResult,
   buildMessageContent,
   sanitizeMediaFilename,
+  mediaDedupeBaseName,
+  detectFileSignature,
+  detectImageExtension,
+  detectVideoExtension,
+  detectAudioExtension,
+  isSafeDocumentExtension,
+  hasDangerousFileSignature,
+  resolveSafeDocumentExtension,
+  getDeclaredMediaLength,
+  collectStreamWithLimit,
   resolveJidForSending,
+  normalizeRecipientName,
+  normalizeRateLimitKey,
+  isAllowedSendJid,
+  collectExactContactCandidates,
+  findExactGroupCandidates,
+  resolveRecipientForSending,
   shouldCheckWhatsAppExistence,
   forEachYield,
   isBenignBaileysLog,
@@ -2440,12 +3320,26 @@ module.exports = {
   MAX_VIDEO_BYTES,
   MAX_ATTACHMENTS_PER_SEND,
   MAX_MESSAGE_CHARS,
+  MAX_TTS_TEXT_CHARS,
+  MAX_TTS_JSON_BYTES,
+  MAX_GIF_JSON_BYTES,
   SEND_RATE_WINDOW_MS,
   SEND_RATE_MAX_PER_WINDOW,
+  ALLOWED_SEND_JID_DOMAINS,
+  SAFE_DOCUMENT_EXTENSIONS,
+  DANGEROUS_DOCUMENT_EXTENSIONS,
   isPrivateNetworkHost,
+  isLoopbackHost,
   sanitizeRemoteMediaUrl,
+  normalizeAllowedApiBaseUrl,
+  fetchWithTimeout,
+  readResponseBufferWithLimit,
+  readResponseJsonWithLimit,
+  resolvePublicMediaHost,
+  downloadRemoteMediaBuffer,
   readConfinedFile,
   isPathInside,
+  isPathApproved,
   looksLikeImagePath,
   imageMimeForPath,
   readImageFile,

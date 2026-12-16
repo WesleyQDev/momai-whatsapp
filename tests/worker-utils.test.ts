@@ -7,10 +7,27 @@ import utils from '../worker-utils'
 const {
   withTimeout,
   friendlySendError,
+  classifySendError,
+  isSafeRetrySendError,
   buildSendSuccessResult,
   buildMessageContent,
   sanitizeMediaFilename,
+  mediaDedupeBaseName,
+  detectFileSignature,
+  detectImageExtension,
+  detectVideoExtension,
+  resolveSafeDocumentExtension,
+  isSafeDocumentExtension,
+  hasDangerousFileSignature,
+  getDeclaredMediaLength,
+  collectStreamWithLimit,
   resolveJidForSending,
+  normalizeRecipientName,
+  normalizeRateLimitKey,
+  isAllowedSendJid,
+  collectExactContactCandidates,
+  findExactGroupCandidates,
+  resolveRecipientForSending,
   shouldCheckWhatsAppExistence,
   forEachYield,
   isBenignBaileysLog,
@@ -32,10 +49,20 @@ const {
   shouldFetchGroups,
   sanitizeRemoteMediaUrl,
   isPrivateNetworkHost,
+  isLoopbackHost,
+  normalizeAllowedApiBaseUrl,
+  fetchWithTimeout,
+  readResponseBufferWithLimit,
+  readResponseJsonWithLimit,
+  downloadRemoteMediaBuffer,
+  isPathApproved,
   pruneMediaDirectories,
   evaluateMediaPathPolicy,
   MAX_ATTACHMENTS_PER_SEND,
-  MAX_MESSAGE_CHARS
+  MAX_MESSAGE_CHARS,
+  MAX_TTS_TEXT_CHARS,
+  MAX_TTS_JSON_BYTES,
+  MAX_GIF_JSON_BYTES
 } = utils as any
 
 describe('withTimeout', () => {
@@ -394,6 +421,140 @@ describe('resolveJidForSending (mock waContacts)', () => {
   })
 })
 
+describe('strict send-path recipient resolution (RT-05)', () => {
+  const ctx = {
+    waContacts: {
+      '5511999990001@s.whatsapp.net': {
+        id: '5511999990001@s.whatsapp.net',
+        name: 'Maria',
+        phone: '5511999990001'
+      },
+      '5511999990002@s.whatsapp.net': {
+        id: '5511999990002@s.whatsapp.net',
+        name: 'Maria Clara',
+        phone: '5511999990002'
+      },
+      '5511999990003@s.whatsapp.net': {
+        id: '5511999990003@s.whatsapp.net',
+        name: 'João',
+        phone: '5511999990003'
+      },
+      '120363000000000001@g.us': {
+        id: '120363000000000001@g.us',
+        name: 'Família'
+      }
+    },
+    contactNames: { '5511999990004@s.whatsapp.net': 'José' },
+    resolveDisplayName: (c: any) => c.name || c.phone || ''
+  }
+
+  it('matches names exactly after accent/case/whitespace normalization', () => {
+    const result = resolveRecipientForSending('  maria  ', ctx)
+    expect(result).toMatchObject({ ok: true, jid: '5511999990001@s.whatsapp.net' })
+    expect(resolveRecipientForSending('JOAO', ctx)).toMatchObject({
+      ok: true,
+      jid: '5511999990003@s.whatsapp.net'
+    })
+    expect(resolveRecipientForSending('familia', ctx)).toMatchObject({
+      ok: true,
+      jid: '120363000000000001@g.us'
+    })
+  })
+
+  it('never falls back to substring matching for send', () => {
+    const result = resolveRecipientForSending('mari', ctx)
+    expect(result.ok).toBe(true)
+    expect(result.jid).toBe('mari')
+    expect(result.jid).not.toContain('@')
+  })
+
+  it('fails with the candidate list when normalized names are ambiguous', () => {
+    const ambiguousCtx = {
+      ...ctx,
+      waContacts: {
+        '5511999990001@s.whatsapp.net': { id: '5511999990001@s.whatsapp.net', name: 'Maria' },
+        '5511999990002@s.whatsapp.net': { id: '5511999990002@s.whatsapp.net', name: 'MARIA' }
+      }
+    }
+    const result = resolveRecipientForSending('Maria', ambiguousCtx)
+    expect(result.ok).toBe(false)
+    expect(result.ambiguous).toBe(true)
+    expect(result.candidates).toEqual([
+      '5511999990001@s.whatsapp.net',
+      '5511999990002@s.whatsapp.net'
+    ])
+    expect(result.error).toContain('5511999990001@s.whatsapp.net')
+    expect(result.error).toContain('5511999990002@s.whatsapp.net')
+  })
+
+  it('rejects destination JID domains outside the allowlist', () => {
+    expect(isAllowedSendJid('5511999990001@s.whatsapp.net')).toBe(true)
+    expect(isAllowedSendJid('123@g.us')).toBe(true)
+    expect(isAllowedSendJid('123@lid')).toBe(true)
+    expect(isAllowedSendJid('status@broadcast')).toBe(false)
+    expect(isAllowedSendJid('123@newsletter')).toBe(false)
+    expect(isAllowedSendJid('x@evil.example')).toBe(false)
+    expect(resolveRecipientForSending('status@broadcast', ctx)).toMatchObject({ ok: false })
+    expect(resolveRecipientForSending('x@evil.example', ctx)).toMatchObject({ ok: false })
+  })
+
+  it('finds groups by exact normalized name only and reports ambiguity', () => {
+    expect(findExactGroupCandidates(ctx.waContacts, 'FAMILIA')).toEqual([
+      { jid: '120363000000000001@g.us', label: 'Família' }
+    ])
+    expect(findExactGroupCandidates(ctx.waContacts, 'Fam')).toEqual([])
+    const dup = {
+      '1@g.us': { id: '1@g.us', name: 'Time' },
+      '2@g.us': { id: '2@g.us', name: 'time' }
+    }
+    expect(findExactGroupCandidates(dup, 'Time')).toHaveLength(2)
+  })
+
+  it('normalizes rate-limit keys by JID and strips device suffix', () => {
+    expect(normalizeRateLimitKey('5511999990001:12@s.whatsapp.net')).toBe(
+      '5511999990001@s.whatsapp.net'
+    )
+    expect(normalizeRateLimitKey('5511999990001')).toBe('5511999990001')
+    expect(normalizeRateLimitKey('+55 11 99999-0001')).toBe('5511999990001')
+  })
+
+  it('collects exact contact candidates without substring matches', () => {
+    expect(collectExactContactCandidates('maria', ctx)).toHaveLength(1)
+    expect(collectExactContactCandidates('mar', ctx)).toHaveLength(0)
+  })
+
+  it('normalizes recipient names', () => {
+    expect(normalizeRecipientName('  João   Ávila ')).toBe('joao avila')
+  })
+})
+
+describe('send retry policy (RT-06)', () => {
+  it('never retries timeouts or unknown post-send errors', () => {
+    expect(classifySendError(new Error('send timeout'))).toMatchObject({
+      retryable: false,
+      uncertain: true,
+      reason: 'timeout'
+    })
+    expect(classifySendError(new Error('Timed Out')).retryable).toBe(false)
+    expect(isSafeRetrySendError(new Error('Connection Closed'))).toBe(false)
+  })
+
+  it('never retries permanent errors', () => {
+    expect(classifySendError(new Error('not-acceptable'))).toMatchObject({
+      retryable: false,
+      permanent: true
+    })
+    expect(classifySendError({ message: 'boom', data: { statusCode: 403 } }).retryable).toBe(false)
+    expect(isSafeRetrySendError(new Error('Invalid contact'))).toBe(false)
+  })
+
+  it('retries only known pre-send session failures', () => {
+    expect(classifySendError(new Error('No sessions')).retryable).toBe(true)
+    expect(classifySendError(new Error('No matching sessions')).retryable).toBe(true)
+    expect(isSafeRetrySendError(new Error('No sessions'))).toBe(true)
+  })
+})
+
 describe('shouldCheckWhatsAppExistence (evita onWhatsApp para destinos conhecidos)', () => {
   const ctx = {
     waContacts: {
@@ -690,6 +851,18 @@ describe('resolveDocumentPath (open_document stays inside documents/)', () => {
     expect(resolveDocumentPath(dir, null)).toBeNull()
     expect(resolveDocumentPath('', 'nota.pdf')).toBeNull()
   })
+
+  it('only resolves allowlisted safe document extensions (RT-08)', () => {
+    for (const unsafe of ['evil.exe', 'run.bat', 'cmd.cmd', 'link.lnk', 'page.hta', 'x.scr', 'a.js', 'a.vbs', 'a.ps1', 'a.msi']) {
+      expect(resolveDocumentPath(dir, unsafe)).toBeNull()
+    }
+    expect(resolveDocumentPath(dir, 'planilha.xlsx')).toBe(
+      path.resolve(dir, 'documents', 'planilha.xlsx')
+    )
+    expect(resolveDocumentPath(dir, 'texto.txt')).toBe(
+      path.resolve(dir, 'documents', 'texto.txt')
+    )
+  })
 })
 
 describe('getRecentChatMedia (gallery of one chat, oldest first)', () => {
@@ -879,14 +1052,14 @@ describe('media path confinement (item 2)', () => {
     }
   })
 
-  it('rejects image paths outside the extension storage without user approval', () => {
+  it('rejects image paths outside the extension storage without host approval', () => {
     const outside = path.join(os.tmpdir(), `momai-shot-${Date.now()}.jpg`)
     fs.writeFileSync(outside, 'jpeg-bytes')
     try {
       expect(() =>
         buildMessageContent('', outside, undefined, undefined, undefined, {
           allowedFileBase: path.join(os.tmpdir(), `momai-storage-${Date.now()}`),
-          allowExternalImagePaths: false
+          approvedImagePaths: []
         })
       ).toThrow(/fora da pasta da extensão/)
     } finally {
@@ -894,17 +1067,40 @@ describe('media path confinement (item 2)', () => {
     }
   })
 
-  it('reads image paths outside the extension storage when the user approved', () => {
+  it('reads external images only when the exact path or folder is host-approved (RT-10)', () => {
     const outside = path.join(os.tmpdir(), `momai-shot-${Date.now()}.jpg`)
     fs.writeFileSync(outside, 'jpeg-bytes')
     try {
       const content = buildMessageContent('legenda', outside, undefined, undefined, undefined, {
         allowedFileBase: path.join(os.tmpdir(), `momai-storage-${Date.now()}`),
-        allowExternalImagePaths: true
+        approvedImagePaths: [outside]
       })
       expect(content.image.toString()).toBe('jpeg-bytes')
       expect(content.mimetype).toBe('image/jpeg')
       expect(content.caption).toBe('legenda')
+
+      const folderApproved = buildMessageContent('', outside, undefined, undefined, undefined, {
+        allowedFileBase: path.join(os.tmpdir(), `momai-storage-${Date.now()}`),
+        approvedImagePaths: [path.dirname(outside)]
+      })
+      expect(folderApproved.image.toString()).toBe('jpeg-bytes')
+
+      // Prefix-similar sibling must not inherit a directory approval.
+      const sibling = path.join(os.tmpdir(), `momai-shot-evil-${Date.now()}.jpg`)
+      fs.writeFileSync(sibling, 'x')
+      try {
+        expect(() =>
+          buildMessageContent('', sibling, undefined, undefined, undefined, {
+            allowedFileBase: path.join(os.tmpdir(), `momai-storage-${Date.now()}`),
+            approvedImagePaths: [outside]
+          })
+        ).toThrow(/fora da pasta da extensão/)
+        expect(
+          isPathApproved(outside, [path.join(path.dirname(outside), `${path.basename(outside)}-sibling`)])
+        ).toBe(false)
+      } finally {
+        fs.unlinkSync(sibling)
+      }
     } finally {
       fs.unlinkSync(outside)
     }
@@ -926,7 +1122,7 @@ describe('media path confinement (item 2)', () => {
       expect(() =>
         buildMessageContent('', textFile, undefined, undefined, undefined, {
           allowedFileBase: os.tmpdir(),
-          allowExternalImagePaths: true
+          approvedImagePaths: [os.tmpdir()]
         })
       ).toThrow(/use data URI, base64, Buffer ou caminho de arquivo/)
     } finally {
@@ -936,7 +1132,7 @@ describe('media path confinement (item 2)', () => {
     expect(() =>
       buildMessageContent('', path.join(os.tmpdir(), 'momai-missing.png'), undefined, undefined, undefined, {
         allowedFileBase: base,
-        allowExternalImagePaths: true
+        approvedImagePaths: [os.tmpdir()]
       })
     ).toThrow(/arquivo não encontrado/)
   })
@@ -946,7 +1142,7 @@ describe('media path confinement (item 2)', () => {
     expect(base64.startsWith('/')).toBe(false)
     const content = buildMessageContent('', base64, undefined, undefined, undefined, {
       allowedFileBase: os.tmpdir(),
-      allowExternalImagePaths: true
+      approvedImagePaths: [os.tmpdir()]
     })
     expect(Buffer.isBuffer(content.image)).toBe(true)
     expect(content.image.toString()).toBe('fake image bytes here')
@@ -959,7 +1155,7 @@ describe('media path confinement (item 2)', () => {
     try {
       const content = buildMessageContent('', `"${outside}"`, undefined, undefined, undefined, {
         allowedFileBase: storage,
-        allowExternalImagePaths: true
+        approvedImagePaths: [outside]
       })
       expect(content.image.toString()).toBe('png-bytes')
       const decision: any = evaluateMediaPathPolicy({ image: `"${outside}"` }, storage)
@@ -1118,5 +1314,242 @@ describe('toUnixTimestamp', () => {
     expect(toUnixTimestamp(undefined, 888)).toBe(888)
     expect(toUnixTimestamp({}, 777)).toBe(777)
     expect(toUnixTimestamp('not-a-number', 666)).toBe(666)
+  })
+})
+
+describe('sticker by HTTPS URL (RT-25)', () => {
+  it('returns sticker url before trying confined file read', () => {
+    const content = buildMessageContent('', undefined, 'https://media.example.com/sticker.webp')
+    expect(content.sticker).toEqual({ url: 'https://media.example.com/sticker.webp' })
+  })
+
+  it('still rejects private-network and non-https sticker URLs', () => {
+    expect(() =>
+      buildMessageContent('', undefined, 'https://10.0.0.5/sticker.webp')
+    ).toThrow(/sticker inválida/)
+    expect(() =>
+      buildMessageContent('', undefined, 'http://media.example.com/sticker.webp')
+    ).toThrow(/sticker inválida/)
+  })
+})
+
+describe('safe document extensions and magic bytes (RT-08/RT-09)', () => {
+  const pdf = Buffer.from('%PDF-1.7\n...')
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0])
+  const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBP'), Buffer.from([0x56, 0x50])])
+  const mp4 = Buffer.concat([Buffer.alloc(4), Buffer.from('ftypisom'), Buffer.alloc(4)])
+  const ogg = Buffer.concat([Buffer.from('OggS'), Buffer.alloc(4)])
+  const exe = Buffer.from([0x4d, 0x5a, 0x90, 0x00])
+  const shebang = Buffer.from('#!/bin/sh\n')
+
+  it('classifies magic bytes', () => {
+    expect(detectFileSignature(pdf)).toMatchObject({ ext: '.pdf' })
+    expect(detectFileSignature(png)).toMatchObject({ ext: '.png' })
+    expect(detectFileSignature(jpeg)).toMatchObject({ ext: '.jpg' })
+    expect(detectFileSignature(webp)).toMatchObject({ ext: '.webp' })
+    expect(detectFileSignature(mp4)).toMatchObject({ ext: '.mp4' })
+    expect(detectFileSignature(ogg)).toMatchObject({ ext: '.ogg' })
+    expect(hasDangerousFileSignature(exe)).toBe(true)
+    expect(hasDangerousFileSignature(shebang)).toBe(true)
+    expect(hasDangerousFileSignature(pdf)).toBe(false)
+  })
+
+  it('derives image/video extensions from content instead of mimetype', () => {
+    expect(detectImageExtension(png, 'image/jpeg')).toBe('.png')
+    expect(detectImageExtension(jpeg, 'image/png')).toBe('.jpg')
+    expect(detectImageExtension(webp, 'image/jpeg')).toBe('.webp')
+    expect(detectVideoExtension(mp4, 'video/webm')).toBe('.mp4')
+  })
+
+  it('normalizes executable names/mimetypes to inert .bin on save', () => {
+    expect(resolveSafeDocumentExtension({ fileName: 'evil.exe', mimetype: 'application/pdf', buffer: exe })).toBe('.bin')
+    expect(resolveSafeDocumentExtension({ fileName: 'invoice.pdf', mimetype: 'application/octet-stream', buffer: pdf })).toBe('.pdf')
+    expect(resolveSafeDocumentExtension({ fileName: 'photo.png', mimetype: 'text/plain', buffer: png })).toBe('.png')
+    expect(resolveSafeDocumentExtension({ fileName: 'evil.exe', mimetype: 'text/plain', buffer: Buffer.from('plain text') })).toBe('.txt')
+    expect(resolveSafeDocumentExtension({ fileName: 'blob.weird', mimetype: 'application/octet-stream', buffer: Buffer.from('x') })).toBe('.bin')
+  })
+
+  it('only allowlists inert document extensions', () => {
+    for (const ext of ['.exe', '.bat', '.cmd', '.lnk', '.hta', '.scr', '.vbs', '.js', '.ps1', '.msi']) {
+      expect(isSafeDocumentExtension(ext)).toBe(false)
+    }
+    expect(isSafeDocumentExtension('.pdf')).toBe(true)
+    expect(isSafeDocumentExtension('.docx')).toBe(true)
+  })
+})
+
+describe('bounded incoming media download (RT-09/RT-20)', () => {
+  it('reads declared fileLength from numbers, strings and Long-like objects', () => {
+    expect(getDeclaredMediaLength({ fileLength: 123 })).toBe(123)
+    expect(getDeclaredMediaLength({ fileLength: '456' })).toBe(456)
+    expect(getDeclaredMediaLength({ fileLength: { toNumber: () => 789 } })).toBe(789)
+    expect(getDeclaredMediaLength({ fileLength: { low: 10, high: 0 } })).toBe(10)
+    expect(getDeclaredMediaLength({})).toBe(0)
+    expect(getDeclaredMediaLength(null)).toBe(0)
+  })
+
+  it('aborts a stream as soon as the byte ceiling is crossed', async () => {
+    const { Readable } = require('node:stream')
+    let destroyed = false
+    const stream = new Readable({
+      read() {}
+    })
+    stream.push(Buffer.alloc(6))
+    stream.push(Buffer.alloc(6))
+    stream._destroy = (_err: any, cb: any) => {
+      destroyed = true
+      cb()
+    }
+    await expect(collectStreamWithLimit(stream, 10, 'mídia')).rejects.toMatchObject({
+      code: 'MEDIA_TOO_LARGE'
+    })
+    expect(destroyed).toBe(true)
+  })
+
+  it('returns the buffer when under the ceiling', async () => {
+    const { Readable } = require('node:stream')
+    const buffer = await collectStreamWithLimit(Readable.from([Buffer.from('ab'), Buffer.from('cd')]), 10, 'mídia')
+    expect(buffer.toString()).toBe('abcd')
+  })
+
+  it('scopes dedupe identity by chat + sender + message id (RT-20)', () => {
+    const a = mediaDedupeBaseName({
+      key: { remoteJid: 'chatA@g.us', participant: 'sender1@s.whatsapp.net', id: 'MSG1' }
+    })
+    const same = mediaDedupeBaseName({
+      key: { remoteJid: 'chatA@g.us', participant: 'sender1@s.whatsapp.net', id: 'MSG1' }
+    })
+    const otherChat = mediaDedupeBaseName({
+      key: { remoteJid: 'chatB@g.us', participant: 'sender1@s.whatsapp.net', id: 'MSG1' }
+    })
+    const otherSender = mediaDedupeBaseName({
+      key: { remoteJid: 'chatA@g.us', participant: 'sender2@s.whatsapp.net', id: 'MSG1' }
+    })
+    expect(a).toBe(same)
+    expect(a).toContain('MSG1')
+    expect(a).not.toBe(otherChat)
+    expect(a).not.toBe(otherSender)
+  })
+})
+
+describe('SSRF guard and remote media download (RT-17)', () => {
+  it('blocks IPv6-mapped loopback/private addresses in all forms', () => {
+    expect(isPrivateNetworkHost('::ffff:7f00:1')).toBe(true)
+    expect(isPrivateNetworkHost('[::ffff:7f00:1]')).toBe(true)
+    expect(isPrivateNetworkHost('0:0:0:0:0:ffff:7f00:1')).toBe(true)
+    expect(isPrivateNetworkHost('::ffff:192.168.0.10')).toBe(true)
+    expect(isPrivateNetworkHost('::ffff:a9fe:a9fe')).toBe(true)
+    expect(isPrivateNetworkHost('::1')).toBe(true)
+    expect(isPrivateNetworkHost('fe80::1')).toBe(true)
+    expect(isPrivateNetworkHost('fc00::1')).toBe(true)
+    expect(isPrivateNetworkHost('2606:4700:4700::1111')).toBe(false)
+  })
+
+  it('rejects userinfo and non-default ports in remote media URLs', () => {
+    expect(sanitizeRemoteMediaUrl('https://user:pass@media.example.com/a.gif')).toBeNull()
+    expect(sanitizeRemoteMediaUrl('https://user@media.example.com/a.gif')).toBeNull()
+    expect(sanitizeRemoteMediaUrl('https://media.example.com:8443/a.gif')).toBeNull()
+    expect(sanitizeRemoteMediaUrl('https://[::ffff:7f00:1]/a.gif')).toBeNull()
+    expect(sanitizeRemoteMediaUrl('https://media.example.com:443/a.gif')).toBe(
+      'https://media.example.com/a.gif'
+    )
+  })
+
+  it('validates DNS resolution and redirects before downloading media', async () => {
+    const fetchImpl = async () => {
+      throw new Error('fetch should not be called')
+    }
+    await expect(
+      downloadRemoteMediaBuffer('https://public.example/a.gif', 100, {
+        fetchImpl,
+        lookupImpl: async () => [{ address: '10.0.0.5', family: 4 }]
+      })
+    ).rejects.toThrow(/rede local|endereço privado/)
+
+    const redirectToPrivate = async (url: string) => {
+      if (url.includes('public.example')) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://127.0.0.1/evil.gif' }
+        })
+      }
+      throw new Error('should not fetch private redirect')
+    }
+    await expect(
+      downloadRemoteMediaBuffer('https://public.example/a.gif', 100, {
+        fetchImpl: redirectToPrivate,
+        lookupImpl: async () => [{ address: '93.184.216.34', family: 4 }]
+      })
+    ).rejects.toThrow(/redirecionamento não permitido/)
+
+    const body = Buffer.from('GIF89a')
+    const okFetch = async () =>
+      new Response(body, { status: 200, headers: { 'content-length': String(body.length) } })
+    const result = await downloadRemoteMediaBuffer('https://public.example/a.gif', 100, {
+      fetchImpl: okFetch,
+      lookupImpl: async () => [{ address: '93.184.216.34', family: 4 }]
+    })
+    expect(result.buffer.toString()).toBe('GIF89a')
+  })
+
+  it('rejects oversized remote media while streaming', async () => {
+    const big = Buffer.alloc(200)
+    const fetchImpl = async () =>
+      new Response(big, { status: 200, headers: { 'content-length': '200' } })
+    await expect(
+      downloadRemoteMediaBuffer('https://public.example/a.gif', 100, {
+        fetchImpl,
+        lookupImpl: async () => [{ address: '93.184.216.34', family: 4 }]
+      })
+    ).rejects.toThrow(/muito grande/)
+  })
+})
+
+describe('API URL validation and bounded responses (RT-19)', () => {
+  it('allows HTTPS or loopback HTTP only and rejects credentials/other schemes', () => {
+    expect(normalizeAllowedApiBaseUrl('http://127.0.0.1:8050')).toBe('http://127.0.0.1:8050')
+    expect(normalizeAllowedApiBaseUrl('http://localhost:8050/')).toBe('http://localhost:8050')
+    expect(normalizeAllowedApiBaseUrl('https://api.example.com/base/')).toBe(
+      'https://api.example.com/base'
+    )
+    expect(normalizeAllowedApiBaseUrl('http://192.168.0.5:8050')).toBeNull()
+    expect(normalizeAllowedApiBaseUrl('http://example.com')).toBeNull()
+    expect(normalizeAllowedApiBaseUrl('file:///etc/passwd')).toBeNull()
+    expect(normalizeAllowedApiBaseUrl('https://user:pass@api.example.com')).toBeNull()
+    expect(isLoopbackHost('127.0.0.1')).toBe(true)
+    expect(isLoopbackHost('::1')).toBe(true)
+    expect(isLoopbackHost('example.com')).toBe(false)
+  })
+
+  it('enforces a response byte ceiling for JSON/text/streams', async () => {
+    const resp = new Response(JSON.stringify({ ok: true, text: 'x'.repeat(100) }), {
+      status: 200
+    })
+    await expect(readResponseJsonWithLimit(resp, 20, 'resposta')).rejects.toThrow(/muito grande/)
+    const ok = new Response(JSON.stringify({ ok: true }), { status: 200 })
+    await expect(readResponseJsonWithLimit(ok, 100, 'resposta')).resolves.toEqual({ ok: true })
+    await expect(readResponseBufferWithLimit({ text: async () => '12345' }, 3, 'x')).rejects.toThrow(
+      /muito grande/
+    )
+  })
+
+  it('aborts fetchWithTimeout with a real abort error', async () => {
+    let aborted = false
+    const fetchImpl = (_url: any, init: any) =>
+      new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => {
+          aborted = true
+          reject(new Error('aborted'))
+        })
+      })
+    await expect(fetchWithTimeout(fetchImpl, 'https://example.com', {}, 20)).rejects.toThrow()
+    expect(aborted).toBe(true)
+  })
+
+  it('exposes bounded TTS/GIF constants', () => {
+    expect(MAX_TTS_TEXT_CHARS).toBeGreaterThan(0)
+    expect(MAX_TTS_JSON_BYTES).toBeGreaterThan(0)
+    expect(MAX_GIF_JSON_BYTES).toBeGreaterThan(0)
   })
 })
