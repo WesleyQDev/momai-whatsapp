@@ -93,6 +93,22 @@ describe('baileys patched behavior (item 22)', () => {
     ])
   })
 
+  it('keeps own-device LID encoding valid when the device server is implicit', () => {
+    const patch = fs.readFileSync(
+      path.join(root, 'patches/@whiskeysockets__baileys.patch'),
+      'utf8'
+    )
+    expect(patch).toContain("const server = devServer || (isLid ? 'lid' : 's.whatsapp.net');")
+    expect(patch).toContain("isMe && server === 'lid' ? meLidUser || user : user")
+    const installed = fs.readFileSync(
+      path.join(root, 'node_modules/@whiskeysockets/baileys/lib/Socket/messages-send.js'),
+      'utf8'
+    )
+    expect(installed).toContain("const server = devServer || (isLid ? 'lid' : 's.whatsapp.net');")
+    expect(installed).toContain("isMe && server === 'lid' ? meLidUser || user : user")
+    expect(installed).not.toContain("isMe && devServer === 'lid' ? meLidUser || user : user")
+  })
+
   it('uses bounded parallel batches instead of sequential per-JID encryption', () => {
     const patch = fs.readFileSync(
       path.join(root, 'patches/@whiskeysockets__baileys.patch'),

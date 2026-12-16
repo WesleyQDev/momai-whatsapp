@@ -52,6 +52,11 @@ describe('runtime messaging hardening (RT-05/06/07/08/09/10/18/19/SEC-19)', () =
     expect(worker).toContain('_normalizeRateLimitKey(target)')
   })
 
+  it('routes note-to-self and own-number sends through the own LID JID', () => {
+    expect(worker).toContain('_rewriteSelfSendJid(result.jid, selfPhone, selfLid)')
+    expect(worker).toContain('myLidStandardized || myJidStandardized || replyJid')
+  })
+
   it('bounds TTS/GIF fetches, validates API URL and caps audio/text (RT-19)', () => {
     expect(worker).toContain('MAX_TTS_TEXT_CHARS')
     expect(worker).toContain('_normalizeAllowedApiBaseUrl(rawApiUrl)')

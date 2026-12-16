@@ -91,6 +91,7 @@ const {
   collectStreamWithLimit: _collectStreamWithLimit,
   resolveJidForSending: _resolveJidForSendingPure,
   resolveRecipientForSending: _resolveRecipientForSendingPure,
+  rewriteSelfSendJid: _rewriteSelfSendJid,
   findExactGroupCandidates: _findExactGroupCandidates,
   normalizeRateLimitKey: _normalizeRateLimitKey,
   isAllowedSendJid: _isAllowedSendJid,
@@ -5118,8 +5119,11 @@ async function handleMessagesUpsert({ messages, type }: any) {
           `[notif-debug] Sending whatsapp_notification event: contact=${_redactIdentifier(finalDisplayName)} isGroup=${!!isGroup} isNoteToSelf=${isNoteToSelf} isStatus=${isStatusMessage}`
         )
       }
-      // For self-messages, use the user's own JID (not the corrupted LID-resolved one)
-      const notifContactJid = isNoteToSelf ? myJidStandardized || replyJid : replyJid
+      // Note-to-self chats live under the account's own LID; using the phone
+      // JID here makes the reply target invalid in LID-migrated sessions.
+      const notifContactJid = isNoteToSelf
+        ? myLidStandardized || myJidStandardized || replyJid
+        : replyJid
       momai.log(`[audio-debug] whatsapp_notification audio=${audioFilename ? 'yes' : 'no'} isGroup=${isGroup} contact=${_redactIdentifier(finalDisplayName)}`)
       // Suprimido quando há overlay de contatos aberto: badge + histórico
       // continuam, só não abre novo overlay. O `whatsapp_message` ao vivo é
@@ -5634,6 +5638,14 @@ function resolveRecipientForSending(contact: any) {
     contactNames,
     resolveDisplayName: _resolveWaContactDisplayName
   })
+  if (result?.jid) {
+    const selfPhone = normalizeJidUser(sock?.user?.id || sock?.authState?.creds?.me?.id)
+    const selfLid = normalizeJidUser(sock?.user?.lid || sock?.authState?.creds?.me?.lid)
+    const targetJid = _rewriteSelfSendJid(result.jid, selfPhone, selfLid)
+    if (targetJid !== result.jid) {
+      result.jid = targetJid
+    }
+  }
   if (contact && result?.jid) {
     momai.log(`[resolveRecipientForSending] Input contact="${contact}" -> "${result.jid}"`)
   }

@@ -3155,6 +3155,20 @@ function normalizeJidUser(jid: any) {
   return userPart.replace(/[^0-9]/g, '')
 }
 
+/**
+ * In LID-migrated sessions the own phone JID is no longer addressable; self
+ * chats must use the account's own LID JID (same remoteJid the phone uses).
+ * Rewrites a resolved self phone target to the own LID before sending.
+ */
+function rewriteSelfSendJid(jid: any, selfPhoneUser: any, selfLidUser: any) {
+  if (typeof jid !== 'string' || !jid.endsWith('@s.whatsapp.net')) return jid
+  const phoneUser = normalizeJidUser(selfPhoneUser)
+  const lidUser = normalizeJidUser(selfLidUser)
+  if (!phoneUser || !lidUser) return jid
+  if (normalizeJidUser(jid) !== phoneUser) return jid
+  return `${lidUser}@lid`
+}
+
 /** True for the Baileys/libsignal decryption-failure messages we throttle. */
 function isDecryptFailureDetail(detail: any) {
   return /Bad MAC|No matching sessions|No session record|failed to decrypt|no session found/i.test(
@@ -3426,6 +3440,7 @@ module.exports = {
   isSafeRetrySendError,
   buildSendSuccessResult,
   normalizeJidUser,
+  rewriteSelfSendJid,
   isDecryptFailureDetail,
   shouldRepairSelfLid,
   buildSessionClearKeys,

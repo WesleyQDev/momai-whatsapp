@@ -25,6 +25,7 @@ const {
   resolveJidForSending,
   normalizeRecipientName,
   normalizeRateLimitKey,
+  rewriteSelfSendJid,
   isAllowedSendJid,
   collectExactContactCandidates,
   findExactGroupCandidates,
@@ -526,6 +527,38 @@ describe('strict send-path recipient resolution (RT-05)', () => {
 
   it('normalizes recipient names', () => {
     expect(normalizeRecipientName('  João   Ávila ')).toBe('joao avila')
+  })
+})
+
+describe('rewriteSelfSendJid (self-chat target)', () => {
+  it('maps the own phone JID to the own LID JID', () => {
+    expect(
+      rewriteSelfSendJid(
+        '554196596620@s.whatsapp.net',
+        '554196596620:53@s.whatsapp.net',
+        '211093884559589:53@lid'
+      )
+    ).toBe('211093884559589@lid')
+  })
+
+  it('leaves other contacts, groups and unknown inputs unchanged', () => {
+    expect(
+      rewriteSelfSendJid(
+        '554196863850@s.whatsapp.net',
+        '554196596620:53@s.whatsapp.net',
+        '211093884559589:53@lid'
+      )
+    ).toBe('554196863850@s.whatsapp.net')
+    expect(
+      rewriteSelfSendJid(
+        '120363046098474271@g.us',
+        '554196596620:53@s.whatsapp.net',
+        '211093884559589:53@lid'
+      )
+    ).toBe('120363046098474271@g.us')
+    expect(rewriteSelfSendJid('554196596620@s.whatsapp.net', '554196596620', '')).toBe(
+      '554196596620@s.whatsapp.net'
+    )
   })
 })
 
