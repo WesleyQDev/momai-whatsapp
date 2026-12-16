@@ -7,6 +7,9 @@ import ConversationListItem, { RenameInput } from './components/ConversationList
 import ConnectionQrCard from './components/ConnectionQrCard'
 import MonitoringDropdown from './components/MonitoringDropdown'
 import { api, COMMAND_PATH, EXTENSION_ID } from './services/api'
+import { ensureCustomScrollbarStyles } from './utils/scrollbarStyles'
+
+ensureCustomScrollbarStyles()
 import { CONNECTION_QR_CARD_TYPE } from './services/connectionQr'
 import { createSingleFlight, fetchQrOutcome, type QrRequestOutcome } from './services/qrRequest'
 import { resolveSocketTransition, resolveStatsTransition } from './services/disconnectTransition'

@@ -82,6 +82,8 @@ const {
   buildMessageContent,
   sanitizeMediaFilename,
   mediaDedupeBaseName: _mediaDedupeBaseName,
+  listUniqueStickerFiles: _listUniqueStickerFiles,
+  findStickerByContent: _findStickerByContent,
   detectImageExtension: _detectImageExtension,
   detectVideoExtension: _detectVideoExtension,
   detectAudioExtension: _detectAudioExtension,
@@ -5373,6 +5375,10 @@ async function saveIncomingSticker(msg: any) {
     })
 
     if (buffer) {
+      const duplicateFilename = _findStickerByContent(stickerDir, buffer)
+      if (duplicateFilename) {
+        return duplicateFilename
+      }
       const filename = `${baseName}.webp`
       const filePath = path.join(stickerDir, filename)
       fsSync.writeFileSync(filePath, buffer)
@@ -7440,20 +7446,8 @@ process.on('message', async (msg: any) => {
           break
         }
         case 'get_stickers': {
-          const fsSync = require('fs')
           const stickerDir = path.join(momai.storage.storageDir, 'stickers')
-          let stickersList = []
-          if (fsSync.existsSync(stickerDir)) {
-            stickersList = fsSync
-              .readdirSync(stickerDir)
-              .filter((f: any) => f.endsWith('.webp'))
-              .map((f: any) => {
-                const stat = fsSync.statSync(path.join(stickerDir, f))
-                return { name: f, mtime: stat.mtimeMs }
-              })
-              .sort((a: any, b: any) => b.mtime - a.mtime)
-              .map((item: any) => item.name)
-          }
+          const stickersList = _listUniqueStickerFiles(stickerDir)
           result = { ok: true, stickers: stickersList }
           break
         }

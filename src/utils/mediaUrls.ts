@@ -103,7 +103,32 @@ export const resolveGifUrl = (raw: unknown): string => {
   if (typeof raw !== 'string') return ''
   const value = raw.trim()
   if (!value || value === 'true') return ''
-  if (isAllowedExternalGifUrl(value)) return value
+  if (isAllowedExternalGifUrl(value)) {
+    return isGifVideoFilename(value) ? value : resolveGifPreviewUrl(value)
+  }
   if (!isSafeMediaFilename(value)) return ''
   return isGifVideoFilename(value) ? getVideoUrl(value) : getImageUrl(value)
+}
+
+/**
+ * Builds a display URL for an allowlisted external GIF image. The renderer
+ * CSP does not allow third-party image origins and Nekos rejects browser
+ * user-agents, so previews go through the host's authenticated image proxy
+ * (`sdk.media.proxyUrl`) when available; the raw URL stays the send target.
+ */
+export const resolveGifPreviewUrl = (raw: unknown): string => {
+  if (typeof raw !== 'string') return ''
+  const value = raw.trim()
+  if (!isAllowedExternalGifUrl(value)) return ''
+  if (isGifVideoFilename(value)) return value
+  const media = (sdk as any)?.media
+  if (media && typeof media.proxyUrl === 'function') {
+    try {
+      const proxied = String(media.proxyUrl(value) || '').trim()
+      if (proxied) return proxied
+    } catch {
+      // Proxy helper unavailable; still return the validated URL.
+    }
+  }
+  return value
 }

@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('momai:sdk', () => ({
   default: {
     media: {
-      url: (extensionId: string, file: string) => `/extensions/${extensionId}/${file}`
+      url: (extensionId: string, file: string) => `/extensions/${extensionId}/${file}`,
+      proxyUrl: (remoteUrl: string) =>
+        `https://host.test/media/image-proxy?url=${encodeURIComponent(remoteUrl)}`
     }
   }
 }))
@@ -16,6 +18,7 @@ import {
   isAllowedExternalGifUrl,
   isGifUrl,
   isSafeMediaFilename,
+  resolveGifPreviewUrl,
   resolveGifUrl
 } from '../src/utils/mediaUrls'
 import { getOnlyEmojiCount } from '../src/utils/messageDisplay'
@@ -108,8 +111,20 @@ describe('GIF URL allowlist (UI-08)', () => {
   })
 
   it('resolves the gif field from external allowlisted URLs or safe worker names', () => {
+    const proxied = (url: string) =>
+      `https://host.test/media/image-proxy?url=${encodeURIComponent(url)}`
     expect(resolveGifUrl('https://media.giphy.com/media/abc/giphy.gif')).toBe(
-      'https://media.giphy.com/media/abc/giphy.gif'
+      proxied('https://media.giphy.com/media/abc/giphy.gif')
+    )
+    expect(resolveGifUrl('https://media.giphy.com/media/abc/giphy.mp4')).toBe(
+      'https://media.giphy.com/media/abc/giphy.mp4'
+    )
+    expect(resolveGifPreviewUrl('https://nekos.best/api/v2/hug/abc.gif')).toBe(
+      proxied('https://nekos.best/api/v2/hug/abc.gif')
+    )
+    expect(resolveGifPreviewUrl('https://evil.example/a.gif')).toBe('')
+    expect(resolveGifPreviewUrl('https://media.giphy.com/media/abc/giphy.mp4')).toBe(
+      'https://media.giphy.com/media/abc/giphy.mp4'
     )
     expect(resolveGifUrl('gif.mp4')).toBe(`${WORKER_PREFIX}/videos/gif.mp4`)
     expect(resolveGifUrl('gif.gif')).toBe(`${WORKER_PREFIX}/images/gif.gif`)

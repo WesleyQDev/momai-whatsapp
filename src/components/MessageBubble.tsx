@@ -184,7 +184,7 @@ function MessageBubbleImpl(props: MessageBubbleProps) {
     (gifStr ? resolveGifUrl(gifStr) : '') ||
     (line.video && isGifMsg ? getVideoUrl(line.video) : '') ||
     (line.image && isGifMsg ? getImageUrl(line.image) : '') ||
-    (isGifUrl(line.text) ? line.text.trim() : '')
+    (isGifUrl(line.text) ? resolveGifUrl(line.text.trim()) : '')
 
   const videoUrl = typeof line.video === 'string' ? getVideoUrl(line.video) : ''
   const imageUrl = typeof line.image === 'string' ? getImageUrl(line.image) : ''

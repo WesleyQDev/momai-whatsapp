@@ -277,6 +277,27 @@ describe('worker integration (mocked Baileys + IPC storage)', () => {
     expect(storedSettings?.[1]).toMatchObject({ notificationsDisabled: true })
   })
 
+  it('lists only unique sticker contents from get_stickers', async () => {
+    const stickerDir = path.join(tempDir, 'stickers')
+    fs.mkdirSync(stickerDir, { recursive: true })
+    const duplicate = Buffer.from('RIFF0000WEBP-duplicate-sticker')
+    const unique = Buffer.from('RIFF0000WEBP-unique-sticker')
+    const older = path.join(stickerDir, 'dup-old.webp')
+    const newer = path.join(stickerDir, 'dup-new.webp')
+    const other = path.join(stickerDir, 'other.webp')
+    fs.writeFileSync(older, duplicate)
+    fs.writeFileSync(newer, duplicate)
+    fs.writeFileSync(other, unique)
+    fs.utimesSync(older, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000))
+
+    const result = await sendCommand({ toolName: 'get_stickers', args: {} })
+    expect(result).toMatchObject({ ok: true })
+    expect(result.stickers).toHaveLength(2)
+    expect(result.stickers).toContain('dup-new.webp')
+    expect(result.stickers).toContain('other.webp')
+    expect(result.stickers).not.toContain('dup-old.webp')
+  })
+
   it('validates and persists automation actions and default contact', async () => {
     const invalid = await sendCommand({
       toolName: 'set_actions',

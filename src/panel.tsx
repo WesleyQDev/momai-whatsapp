@@ -44,6 +44,9 @@ import { MessageAiPanel, SparklesGlyph } from './components/MessageAiPanel'
 import { usePresence, useGroupPresence } from './hooks/usePresence'
 import { writePendingShare } from './services/share-intent'
 import { api, COMMAND_PATH, EXTENSION_ID, fetchCommand } from './services/api'
+import { ensureCustomScrollbarStyles } from './utils/scrollbarStyles'
+
+ensureCustomScrollbarStyles()
 import { useWindowDrag } from './utils/windowDrag'
 import ContextMenu from './components/ContextMenu'
 import MediaPicker from './components/MediaPicker'

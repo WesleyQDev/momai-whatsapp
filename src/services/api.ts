@@ -36,10 +36,51 @@ function assertSdkClient(): void {
   }
 }
 
+const EXTENSION_COMMAND_PATH_RE = /^\/extensions\/[a-z0-9-]+\/command$/
+
+function isUntrustedIpcFailure(result: unknown): boolean {
+  if (!result || typeof result !== 'object') return false
+  const candidate = result as { ok?: unknown; error?: unknown }
+  if (candidate.ok !== false) return false
+  const error = typeof candidate.error === 'string' ? candidate.error : ''
+  return /untrusted\s+ipc\s+sender/i.test(error)
+}
+
+async function postCommandOverHttp(body: unknown): Promise<any> {
+  const response = await fetchCommand(body)
+  const payload: any = await response.json().catch(() => null)
+  if (!response.ok) {
+    return {
+      ok: false,
+      error: payload?.error || `HTTP ${response.status}`,
+      errorCode:
+        payload?.errorCode ||
+        (response.status === 403 ? 'unauthorized' : 'internal_error')
+    }
+  }
+  if (payload && typeof payload === 'object' && payload.ok === false) {
+    return {
+      ok: false,
+      error: payload.error || 'Extension command failed',
+      errorCode: payload.errorCode || 'internal_error'
+    }
+  }
+  return { ok: true, data: payload }
+}
+
 async function sdkPost(path: string, body?: any): Promise<any> {
   assertApiReady()
   assertSdkClient()
-  return sdk.api.post(path, body)
+  const result = await sdk.api.post(path, body)
+  // Overlay windows (extension panels/cards) are not allowed through the
+  // trusted-window IPC sender check, so the SDK returns "Untrusted IPC
+  // sender" there. The validated HTTP command route carries the same session
+  // token, permission gate and body shape and works from every renderer
+  // surface, so fall back to it instead of silently dropping the command.
+  if (isUntrustedIpcFailure(result) && EXTENSION_COMMAND_PATH_RE.test(path)) {
+    return postCommandOverHttp(body)
+  }
+  return result
 }
 
 async function sdkGet(path: string): Promise<any> {

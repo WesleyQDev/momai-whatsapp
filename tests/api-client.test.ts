@@ -98,6 +98,54 @@ describe('validated API client', () => {
     })
   })
 
+  it('falls back to the authenticated command route when the overlay window is rejected by IPC', async () => {
+    sdkMocks.post.mockResolvedValue({
+      ok: false,
+      error: 'Untrusted IPC sender',
+      errorCode: 'unauthorized'
+    })
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ ok: true, gifs: [{ id: 'g1' }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await api.post(COMMAND_PATH, { toolName: 'fetch_gifs', args: {} })
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('http://127.0.0.1:8050/extensions/momai-whatsapp/command')
+    expect(init.method).toBe('POST')
+    expect(init.headers?.['X-Session-Token']).toBe('session-token')
+    expect(JSON.parse(init.body)).toEqual({ toolName: 'fetch_gifs', args: {} })
+    expect(result).toEqual({ ok: true, data: { ok: true, gifs: [{ id: 'g1' }] } })
+  })
+
+  it('keeps ordinary command failures and non-command SDK calls off the HTTP fallback', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    sdkMocks.post.mockResolvedValue({ ok: false, error: 'approval_required' })
+
+    await expect(
+      api.post(COMMAND_PATH, { toolName: 'send_reaction', args: {} })
+    ).resolves.toEqual({ ok: false, error: 'approval_required' })
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    sdkMocks.post.mockResolvedValue({
+      ok: false,
+      error: 'Untrusted IPC sender',
+      errorCode: 'unauthorized'
+    })
+    await expect(api.post('/extensions/llm/complete', { prompt: 'oi' })).resolves.toEqual({
+      ok: false,
+      error: 'Untrusted IPC sender',
+      errorCode: 'unauthorized'
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('fetchCommand sends the validated base, token, canonical path and keepalive', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)

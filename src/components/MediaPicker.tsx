@@ -12,6 +12,7 @@ import { useI18n } from '../hooks/useI18n'
 import { renderCategoryIcon } from './EmojiCategoryIcon'
 import { fetchTrendingGifs, searchGifs, GifItem } from '../services/tenorService'
 import { isSafeGifUrl, isSafeMediaUrl, isSafeTwemojiUrl } from '../utils/mediaUrl'
+import { resolveGifPreviewUrl } from '../utils/mediaUrls'
 import { hydrateUiValue, readUiValue, writeUiValue } from '../utils/uiStorage'
 import { UI_STORAGE_KEYS } from '../utils/uiStorageKeys'
 
@@ -589,7 +590,7 @@ export default function MediaPicker({
                     title={gif.title}
                   >
                     <img
-                      src={previewUrl}
+                      src={resolveGifPreviewUrl(previewUrl)}
                       alt={gif.title}
                       style={{
                         width: '100%',

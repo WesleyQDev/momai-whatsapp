@@ -17,6 +17,7 @@ interface MomAiApi {
 
 interface MomAiMedia {
   url(extensionId: string, file: string): string
+  proxyUrl?(remoteUrl: string): string
 }
 
 interface MomAiI18n {

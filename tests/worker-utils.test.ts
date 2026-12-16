@@ -59,6 +59,8 @@ const {
   downloadRemoteMediaBuffer,
   isPathApproved,
   pruneMediaDirectories,
+  listUniqueStickerFiles,
+  findStickerByContent,
   evaluateMediaPathPolicy,
   MAX_ATTACHMENTS_PER_SEND,
   MAX_MESSAGE_CHARS,
@@ -1587,3 +1589,43 @@ describe('API URL validation and bounded responses (RT-19)', () => {
     expect(MAX_GIF_JSON_BYTES).toBeGreaterThan(0)
   })
 })
+
+describe('sticker content deduplication', () => {
+  it('lists unique stickers newest-first and reuses existing content', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'momai-wa-stickers-'))
+    try {
+      const duplicate = Buffer.from('RIFF0000WEBP-same-sticker-bytes')
+      const other = Buffer.from('RIFF0000WEBP-other-sticker')
+      const older = path.join(dir, 'older-hash.webp')
+      const newer = path.join(dir, 'newer-hash.webp')
+      const unique = path.join(dir, 'unique-hash.webp')
+      fs.writeFileSync(older, duplicate)
+      fs.writeFileSync(newer, duplicate)
+      fs.writeFileSync(unique, other)
+      fs.writeFileSync(path.join(dir, 'notes.txt'), 'ignored')
+      const olderTime = new Date(Date.now() - 120_000)
+      const newerTime = new Date(Date.now() - 60_000)
+      fs.utimesSync(older, olderTime, olderTime)
+      fs.utimesSync(newer, newerTime, newerTime)
+      fs.utimesSync(unique, new Date(), new Date())
+
+      const listed = listUniqueStickerFiles(dir)
+      expect(listed).toHaveLength(2)
+      expect(listed).toContain('newer-hash.webp')
+      expect(listed).toContain('unique-hash.webp')
+      expect(listed).not.toContain('older-hash.webp')
+      expect(findStickerByContent(dir, duplicate)).toBe('newer-hash.webp')
+      expect(findStickerByContent(dir, other)).toBe('unique-hash.webp')
+      expect(findStickerByContent(dir, Buffer.from('brand-new-sticker'))).toBeNull()
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('handles missing directories without throwing', () => {
+    const missing = path.join(os.tmpdir(), `momai-wa-missing-${Date.now()}`)
+    expect(listUniqueStickerFiles(missing)).toEqual([])
+    expect(findStickerByContent(missing, Buffer.from('x'))).toBeNull()
+  })
+})
+

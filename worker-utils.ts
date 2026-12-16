@@ -1031,6 +1031,127 @@ function mediaDedupeBaseName(msg: any) {
   return `${safeId}-${digest}`
 }
 
+function _stickerSha256(buffer: any, cryptoImpl: any = null): string {
+  const crypto = cryptoImpl || require('node:crypto')
+  return crypto.createHash('sha256').update(buffer).digest('hex')
+}
+
+function _stickerFileHash(filePath: any, fsImpl: any, cryptoImpl: any): string | null {
+  try {
+    return _stickerSha256(fsImpl.readFileSync(filePath), cryptoImpl)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Lists sticker WebP filenames newest-first, dropping byte-identical copies
+ * saved under different message ids. Only same-size files are hashed, so the
+ * common case stays a readdir + stat pass.
+ */
+function listUniqueStickerFiles(stickerDir: any, fsImpl: any = null, cryptoImpl: any = null): string[] {
+  const fs = fsImpl || require('node:fs')
+  const crypto = cryptoImpl || require('node:crypto')
+  const path = require('node:path')
+  if (!stickerDir || !fs.existsSync(stickerDir)) return []
+  let names: string[] = []
+  try {
+    names = fs
+      .readdirSync(stickerDir)
+      .filter((name: any) => typeof name === 'string' && /\.webp$/i.test(name))
+  } catch {
+    return []
+  }
+  const entries: Array<{ name: string; file: string; size: number; mtime: number }> = []
+  for (const name of names) {
+    const file = path.join(stickerDir, name)
+    try {
+      const stat = fs.statSync(file)
+      if (!stat.isFile()) continue
+      entries.push({
+        name,
+        file,
+        size: Number(stat.size) || 0,
+        mtime: Number(stat.mtimeMs) || 0
+      })
+    } catch {
+      // File vanished while listing.
+    }
+  }
+  entries.sort((a, b) => b.mtime - a.mtime || a.name.localeCompare(b.name))
+
+  const seenBySize = new Map<number, Array<{ name: string; file: string; hash: string | null }>>()
+  const unique: string[] = []
+  for (const entry of entries) {
+    const sameSize = seenBySize.get(entry.size)
+    if (!sameSize) {
+      seenBySize.set(entry.size, [{ name: entry.name, file: entry.file, hash: null }])
+      unique.push(entry.name)
+      continue
+    }
+    const hash = _stickerFileHash(entry.file, fs, crypto)
+    if (hash) {
+      let duplicate = false
+      for (const seen of sameSize) {
+        if (!seen.hash) seen.hash = _stickerFileHash(seen.file, fs, crypto)
+        if (seen.hash && seen.hash === hash) {
+          duplicate = true
+          break
+        }
+      }
+      if (duplicate) continue
+      sameSize.push({ name: entry.name, file: entry.file, hash })
+    } else {
+      sameSize.push({ name: entry.name, file: entry.file, hash: null })
+    }
+    unique.push(entry.name)
+  }
+  return unique
+}
+
+/**
+ * Returns an existing sticker filename whose bytes match the incoming buffer
+ * (newest match first), so the same sticker received again is not saved twice.
+ */
+function findStickerByContent(
+  stickerDir: any,
+  buffer: any,
+  fsImpl: any = null,
+  cryptoImpl: any = null
+): string | null {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) return null
+  const fs = fsImpl || require('node:fs')
+  const crypto = cryptoImpl || require('node:crypto')
+  const path = require('node:path')
+  if (!stickerDir || !fs.existsSync(stickerDir)) return null
+  let names: string[] = []
+  try {
+    names = fs
+      .readdirSync(stickerDir)
+      .filter((name: any) => typeof name === 'string' && /\.webp$/i.test(name))
+  } catch {
+    return null
+  }
+  const candidates: Array<{ name: string; mtime: number }> = []
+  for (const name of names) {
+    try {
+      const stat = fs.statSync(path.join(stickerDir, name))
+      if (stat.isFile() && Number(stat.size) === buffer.length) {
+        candidates.push({ name, mtime: Number(stat.mtimeMs) || 0 })
+      }
+    } catch {
+      // Ignore files removed during the scan.
+    }
+  }
+  candidates.sort((a, b) => b.mtime - a.mtime || a.name.localeCompare(b.name))
+  const targetHash = _stickerSha256(buffer, crypto)
+  for (const candidate of candidates) {
+    const hash = _stickerFileHash(path.join(stickerDir, candidate.name), fs, crypto)
+    if (hash && hash === targetHash) return candidate.name
+  }
+  return null
+}
+
 function _bufferStartsWith(buffer: any, bytes: any, offset = 0) {
   if (!Buffer.isBuffer(buffer) || buffer.length < offset + bytes.length) return false
   for (let i = 0; i < bytes.length; i++) {
@@ -3462,6 +3583,8 @@ module.exports = {
   buildMessageContent,
   sanitizeMediaFilename,
   mediaDedupeBaseName,
+  listUniqueStickerFiles,
+  findStickerByContent,
   detectFileSignature,
   detectImageExtension,
   detectVideoExtension,

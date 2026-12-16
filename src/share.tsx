@@ -13,6 +13,9 @@ import {
 import ContactAvatar from './components/ContactAvatar'
 import { useI18n } from './hooks/useI18n'
 import { api, COMMAND_PATH } from './services/api'
+import { ensureCustomScrollbarStyles } from './utils/scrollbarStyles'
+
+ensureCustomScrollbarStyles()
 
 export interface ShareFile {
   name?: string
