@@ -154,7 +154,7 @@ describe('bloco de citação no overlay (padrão WhatsApp Web)', () => {
     ])
     await flush()
 
-    const replyEl = container.querySelector('#msg-2000')
+    const replyEl = container.querySelector('#msg-reply-4')
     expect(replyEl).not.toBeNull()
     const quoteHeader = replyEl!.querySelector('p.text-\\[11px\\]')
     expect(quoteHeader).not.toBeNull()
@@ -215,7 +215,7 @@ describe('bloco de citação no overlay (padrão WhatsApp Web)', () => {
     await flush()
 
     // Ativa o modo resposta com duplo clique (igual ao WhatsApp Web)
-    const msgEl = container.querySelector('#msg-1000')
+    const msgEl = container.querySelector('#msg-orig-5')
     expect(msgEl).not.toBeNull()
     await act(async () => {
       msgEl!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
@@ -445,7 +445,7 @@ describe('bloco de citação no overlay (padrão WhatsApp Web)', () => {
     expect(text).toContain('resposta para foto')
     expect(text).toContain('📷 Foto')
     // Não deve renderizar <img> quebrada sem caminho válido
-    const quoteEl = container.querySelector('#msg-5000')
+    const quoteEl = container.querySelector('#msg-reply-bool-img')
     expect(quoteEl).not.toBeNull()
     const imgInQuote = quoteEl!.querySelector('div.rounded-md img')
     expect(imgInQuote).toBeNull()
@@ -469,7 +469,7 @@ describe('bloco de citação no overlay (padrão WhatsApp Web)', () => {
     ])
     await flush()
 
-    const quoteEl = container.querySelector('#msg-6000')
+    const quoteEl = container.querySelector('#msg-reply-str-img')
     expect(quoteEl).not.toBeNull()
     const imgInQuote = quoteEl!.querySelector('div.rounded-md img') as HTMLImageElement | null
     expect(imgInQuote).not.toBeNull()

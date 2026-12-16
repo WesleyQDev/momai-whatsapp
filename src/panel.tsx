@@ -44,12 +44,12 @@ import ReactionPicker from './components/ReactionPicker'
 import MessageStatusIcon from './components/MessageStatusIcon'
 
 const pinnedMessageStorageKey = (contactJid: string) =>
-  defineUiKey<number[]>({
+  defineUiKey<unknown[]>({
     sdkKey: `ui_pinned_msgs_${hashStorageSegment(contactJid)}`,
     legacyKey: `momai_wa_pinned_msgs_${contactJid}`
   })
 const starredMessageStorageKey = (contactJid: string) =>
-  defineUiKey<number[]>({
+  defineUiKey<unknown[]>({
     sdkKey: `ui_starred_msgs_${hashStorageSegment(contactJid)}`,
     legacyKey: `momai_wa_starred_msgs_${contactJid}`
   })
@@ -627,6 +627,7 @@ function useOpenDocument() {
 
 type HistoryLine = {
   id?: string
+  stanzaId?: string
   direction: 'incoming' | 'outgoing'
   text: string
   timestamp: number
@@ -669,6 +670,107 @@ type Participant = {
   avatar?: string | null
 }
 
+function hashMessageText(value: string): string {
+  let hash = 0x811c9dc5
+  const text = String(value || '')
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
+function historyLineStanzaId(line?: Pick<HistoryLine, 'id' | 'stanzaId'> | null): string {
+  const id = typeof line?.id === 'string' ? line.id.trim() : ''
+  if (id) return id
+  return typeof line?.stanzaId === 'string' ? line.stanzaId.trim() : ''
+}
+
+/**
+ * Canonical message identity. The stanza id is authoritative; optimistic/local
+ * lines without one fall back to a composite of chat, timestamp, direction,
+ * sender and content hash so two messages in the same second never collide.
+ */
+function messageIdentity(line: HistoryLine | null | undefined, chatJid: string): string {
+  const stanzaId = historyLineStanzaId(line)
+  if (stanzaId) return `id:${stanzaId}`
+  const ts = Number(line?.timestamp) || 0
+  const direction = line?.direction === 'outgoing' ? 'outgoing' : 'incoming'
+  const sender = String(line?.senderJid || line?.from || '').trim().toLowerCase()
+  const text = String(line?.text || '').trim()
+  const chat = String(chatJid || '').trim().toLowerCase()
+  return `local:${chat}|${ts}|${direction}|${sender}|${hashMessageText(text)}`
+}
+
+function messageDomId(line: HistoryLine | null | undefined, chatJid: string): string {
+  const stanzaId = historyLineStanzaId(line)
+  if (stanzaId) return `msg-${stanzaId}`
+  return `msg-${hashMessageText(messageIdentity(line, chatJid))}`
+}
+
+function parseStoredMessageKeys(
+  raw: unknown,
+  chatJid: string,
+  history: HistoryLine[]
+): string[] {
+  if (raw === null || raw === undefined) return []
+  try {
+    const parsed: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw
+    if (!Array.isArray(parsed)) return []
+    const out: string[] = []
+    for (const entry of parsed) {
+      if (typeof entry === 'string' && /^(?:id|local):/.test(entry)) {
+        if (!out.includes(entry)) out.push(entry)
+        continue
+      }
+      if (typeof entry === 'string' && entry.startsWith('legacy:')) {
+        if (!out.includes(entry)) out.push(entry)
+        continue
+      }
+      if (typeof entry === 'number' && Number.isFinite(entry)) {
+        const match = history.find((m) => Number(m.timestamp) === entry)
+        const next = match ? messageIdentity(match, chatJid) : `legacy:${entry}`
+        if (!out.includes(next)) out.push(next)
+        continue
+      }
+      if (typeof entry === 'string' && /^\d+$/.test(entry)) {
+        const ts = Number(entry)
+        const match = history.find((m) => Number(m.timestamp) === ts)
+        const next = match ? messageIdentity(match, chatJid) : `legacy:${ts}`
+        if (!out.includes(next)) out.push(next)
+      }
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+function migrateLegacyMessageKeys(
+  keys: string[],
+  chatJid: string,
+  history: HistoryLine[]
+): { keys: string[]; changed: boolean } {
+  let changed = false
+  const out: string[] = []
+  for (const key of keys) {
+    if (key.startsWith('legacy:')) {
+      const ts = Number(key.slice('legacy:'.length))
+      const match = Number.isFinite(ts)
+        ? history.find((m) => Number(m.timestamp) === ts)
+        : undefined
+      if (match) {
+        changed = true
+        const next = messageIdentity(match, chatJid)
+        if (!out.includes(next)) out.push(next)
+        continue
+      }
+    }
+    if (!out.includes(key)) out.push(key)
+  }
+  return { keys: out, changed }
+}
+
 /**
  * Normaliza a citação (`quoted`) recebida do worker/eventos para o formato
  * de `HistoryLine`, preservando nome (`from`), remetente e mídias para que o
@@ -696,7 +798,8 @@ function normalizeIncomingQuoted(q: any): HistoryLine['quoted'] {
 function normalizeServerLine(m: any): HistoryLine | null {
   if (!m || typeof m !== 'object') return null
   const line: HistoryLine = {
-    id: m.id || m.key?.id || undefined,
+    id: m.id || m.stanzaId || m.key?.id || undefined,
+    stanzaId: m.stanzaId || undefined,
     direction: m.direction === 'outgoing' ? 'outgoing' : 'incoming',
     text: m.text || m.message || '',
     timestamp: Number(m.timestamp) || 0,
@@ -733,7 +836,7 @@ function buildQuotedPayload(
 ) {
   const fromMe = reply.direction === 'outgoing'
   return {
-    id: reply.id,
+    id: historyLineStanzaId(reply) || reply.id,
     text: reply.text || reply.documentName || '',
     from: fromMe ? opts.youLabel : reply.from || opts.fallbackFrom,
     fromMe,
@@ -943,6 +1046,19 @@ function CustomAudioPlayer({ src }: { src: string }) {
 
   useEffect(() => {
     const audio = audioRef.current
+    // A new voice note reuses the same <audio> node: reset playback UI and
+    // element state instead of showing the previous audio's time/rate/playing.
+    setIsPlaying(false)
+    setCurrentTime(0)
+    setDuration(0)
+    setPlaybackRate(1)
+    if (audio) {
+      try {
+        audio.pause()
+        audio.currentTime = 0
+        audio.playbackRate = 1
+      } catch { }
+    }
     if (!audio) return
 
     const handleTimeUpdate = () => setCurrentTime(audio.currentTime)
@@ -1357,6 +1473,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
     avatar: data?.contactAvatar || null
   }))
 
+  const activeChatJid = activeRecipient.jid || contactJid || ''
+
   // Presença só para conversas diretas: o worker devolve apenas os campos que
   // as regras de privacidade permitem (online / visto por último).
   const presenceTargets = useMemo(
@@ -1397,8 +1515,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   const { suggestions: generatedQuickReplies, loading: suggestionsLoading } = useReplySuggestions({
     enabled: !isHistoryOverlay,
     contactName: activeRecipient.name || senderName || contact,
-    contactJid,
-    isGroup,
+    contactJid: activeChatJid,
+    isGroup: activeRecipient.isGroup,
     latestMessage: message,
     history: conversationHistory,
     language: locale,
@@ -1422,7 +1540,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
     message: HistoryLine
   } | null>(null)
 
-  const [hoveredMsgTs, setHoveredMsgTs] = useState<number | null>(null)
+  const [hoveredMessageKey, setHoveredMessageKey] = useState<string | null>(null)
   const [reactionPicker, setReactionPicker] = useState<{
     x: number
     y: number
@@ -1431,34 +1549,43 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
 
   const handleSendReaction = useCallback(
     async (targetMessage: HistoryLine, emoji: string) => {
-      const targetId = targetMessage.id
-      const targetTs = targetMessage.timestamp
-      const chatJid = activeRecipient.jid || contactJid || ''
+      const targetId = historyLineStanzaId(targetMessage)
+      const targetKey = messageIdentity(targetMessage, activeChatJid)
+      const chatJid = activeChatJid
       if (!chatJid) return
 
       const existingReactions = targetMessage.reactions || []
       const myReaction = existingReactions.find((r) => r.fromMe)
       const newEmoji = myReaction && myReaction.text === emoji ? '' : emoji
+      const previousReactions = targetMessage.reactions
 
-      setLocalHistory((prev) =>
-        prev.map((line) => {
-          const matches = (targetId && line.id === targetId) || line.timestamp === targetTs
-          if (!matches) return line
-          const current = line.reactions || []
-          const withoutMe = current.filter((r) => !r.fromMe)
-          const updated = newEmoji ? [...withoutMe, { text: newEmoji, fromMe: true }] : withoutMe
-          return {
-            ...line,
-            reactions: updated.length > 0 ? updated : undefined
-          }
-        })
-      )
+      const applyReactions = (reactions: HistoryLine['reactions']) => {
+        setLocalHistory((prev) =>
+          prev.map((line) => {
+            if (messageIdentity(line, chatJid) !== targetKey) return line
+            return {
+              ...line,
+              reactions: reactions && reactions.length > 0 ? reactions : undefined
+            }
+          })
+        )
+      }
+
+      const current = targetMessage.reactions || []
+      const withoutMe = current.filter((r) => !r.fromMe)
+      const optimisticUpdated = newEmoji
+        ? [...withoutMe, { text: newEmoji, fromMe: true }]
+        : withoutMe
+      applyReactions(optimisticUpdated)
 
       setReactionPicker(null)
 
-      if (targetId) {
-        try {
-          await fetchCommand({
+      if (!targetId) {
+        applyReactions(previousReactions)
+        return
+      }
+      try {
+        const res = await fetchCommand({
             toolName: 'send_reaction',
             args: {
               contact: chatJid,
@@ -1468,39 +1595,96 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
               participant: targetMessage.senderJid
             }
           })
-        } catch (err) {
-          console.error('[WhatsApp Panel] Erro ao enviar reação:', err)
+        const resData = await res.json().catch(() => null)
+        if (!res.ok || (resData && resData.ok === false)) {
+          throw new Error(resData?.error || `HTTP ${res.status}`)
         }
+      } catch (err) {
+        applyReactions(previousReactions)
+        console.error('[WhatsApp Panel] Erro ao enviar reação:', err)
       }
     },
-    [activeRecipient.jid, contactJid]
+    [activeChatJid]
   )
 
   const [replyingTo, setReplyingTo] = useState<HistoryLine | null>(null)
 
-  const scrollToMessage = useCallback((ts?: number) => {
-    if (!ts) return
-    const el = document.getElementById(`msg-${ts}`)
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      setHighlightedMessageTs(ts)
-      setTimeout(() => setHighlightedMessageTs(null), 1800)
-    }
-  }, [])
-  const [pinnedMessageTimestamps, setPinnedMessageTimestamps] = useState<number[]>(() =>
-    sanitizeTimestamps(readUiValue(pinnedMessageStorageKey(contactJid), []))
+  const scrollHighlightTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const scrollToMessage = useCallback(
+    (line?: HistoryLine | string | null, explicitKey?: string) => {
+      if (!line) return
+      const domId =
+        typeof line === 'string'
+          ? line.startsWith('msg-')
+            ? line
+            : `msg-${line}`
+          : messageDomId(line, activeChatJid)
+      const el = document.getElementById(domId)
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        const key =
+          explicitKey ||
+          (typeof line === 'string' ? line : messageIdentity(line, activeChatJid))
+        setHighlightedMessageKey(key)
+        if (scrollHighlightTimeoutRef.current) clearTimeout(scrollHighlightTimeoutRef.current)
+        scrollHighlightTimeoutRef.current = setTimeout(() => {
+          setHighlightedMessageKey(null)
+          scrollHighlightTimeoutRef.current = null
+        }, 1800)
+      }
+    },
+    [activeChatJid]
   )
-  const [starredMessageTimestamps, setStarredMessageTimestamps] = useState<number[]>(() =>
-    sanitizeTimestamps(readUiValue(starredMessageStorageKey(contactJid), []))
+  const scrollToQuotedMessage = useCallback(
+    (quoted?: HistoryLine['quoted']) => {
+      if (!quoted) return
+      const quotedId = typeof quoted.id === 'string' ? quoted.id.trim() : ''
+      if (quotedId) {
+        const match = conversationHistory.find((m) => historyLineStanzaId(m) === quotedId)
+        if (match) {
+          scrollToMessage(match)
+          return
+        }
+        const synthetic: HistoryLine = {
+          id: quotedId,
+          direction: 'incoming',
+          text: quoted.text || '',
+          timestamp: Number(quoted.timestamp) || 0
+        }
+        scrollToMessage(messageDomId(synthetic, activeChatJid), `id:${quotedId}`)
+        return
+      }
+      const ts = Number(quoted.timestamp)
+      if (Number.isFinite(ts) && ts > 0) {
+        const match = conversationHistory.find((m) => Number(m.timestamp) === ts)
+        if (match) scrollToMessage(match)
+      }
+    },
+    [activeChatJid, conversationHistory, scrollToMessage]
   )
-  const [selectedMessageTimestamps, setSelectedMessageTimestamps] = useState<number[]>([])
+  const [pinnedMessageKeys, setPinnedMessageKeys] = useState<string[]>(() =>
+    parseStoredMessageKeys(
+      readUiValue(pinnedMessageStorageKey(activeChatJid), []),
+      activeChatJid,
+      localHistory
+    )
+  )
+  const [starredMessageKeys, setStarredMessageKeys] = useState<string[]>(() =>
+    parseStoredMessageKeys(
+      readUiValue(starredMessageStorageKey(activeChatJid), []),
+      activeChatJid,
+      localHistory
+    )
+  )
+  const [selectedMessageKeys, setSelectedMessageKeys] = useState<string[]>([])
   const [isSelectionMode, setIsSelectionMode] = useState(false)
-  const [highlightedMessageTs, setHighlightedMessageTs] = useState<number | null>(null)
+  const [highlightedMessageKey, setHighlightedMessageKey] = useState<string | null>(null)
   const [pinnedIndex, setPinnedIndex] = useState<number>(0)
 
   const singleMessageLine: HistoryLine = useMemo(
     () => ({
       id: data?.id || data?.stanzaId || undefined,
+      stanzaId: data?.stanzaId || undefined,
       direction: 'incoming',
       text: message || '',
       timestamp: data?.timestamp || Math.floor(Date.now() / 1000),
@@ -1527,45 +1711,113 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   }, [conversationHistory, message, data, singleMessageLine])
 
   const pinnedMessages = useMemo(
-    () => conversationHistory.filter((m) => pinnedMessageTimestamps.includes(m.timestamp)),
-    [conversationHistory, pinnedMessageTimestamps]
+    () =>
+      conversationHistory.filter((m) => {
+        const key = messageIdentity(m, activeChatJid)
+        return (
+          pinnedMessageKeys.includes(key) ||
+          pinnedMessageKeys.includes(`legacy:${m.timestamp}`)
+        )
+      }),
+    [conversationHistory, pinnedMessageKeys, activeChatJid]
   )
 
   const [toastMessage, setToastMessage] = useState<string | null>(null)
-  const toastTimeoutRef = useRef<any>(null)
+  const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg)
     if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current)
     toastTimeoutRef.current = setTimeout(() => {
       setToastMessage(null)
+      toastTimeoutRef.current = null
     }, 2200)
   }, [])
 
+  const copyFailedToast = useMemo(() => {
+    const translated = t('page.copy_failed')
+    return translated === 'page.copy_failed'
+      ? 'Não foi possível copiar para a área de transferência'
+      : translated
+  }, [t])
+
+  useEffect(() => {
+    return () => {
+      if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current)
+      if (scrollHighlightTimeoutRef.current) clearTimeout(scrollHighlightTimeoutRef.current)
+    }
+  }, [])
+
+  // Recarrega fixadas/favoritas pela conversa ativa: trocar de destinatário ou
+  // receber outro contato no mesmo mount não pode herdar o estado da anterior.
+  useEffect(() => {
+    try {
+      setPinnedMessageKeys(
+        parseStoredMessageKeys(readUiValue(pinnedMessageStorageKey(activeChatJid), []), activeChatJid, conversationHistory)
+      )
+      setStarredMessageKeys(
+        parseStoredMessageKeys(readUiValue(starredMessageStorageKey(activeChatJid), []), activeChatJid, conversationHistory)
+      )
+    } catch {
+      setPinnedMessageKeys([])
+      setStarredMessageKeys([])
+    }
+    setPinnedIndex(0)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeChatJid])
+
+  useEffect(() => {
+    setPinnedMessageKeys((prev) => {
+      const migrated = migrateLegacyMessageKeys(prev, activeChatJid, conversationHistory)
+      if (!migrated.changed) return prev
+      try {
+        localStorage.setItem(
+          `momai_wa_pinned_msgs_${activeChatJid}`,
+          JSON.stringify(migrated.keys)
+        )
+      } catch { }
+      return migrated.keys
+    })
+    setStarredMessageKeys((prev) => {
+      const migrated = migrateLegacyMessageKeys(prev, activeChatJid, conversationHistory)
+      if (!migrated.changed) return prev
+      try {
+        localStorage.setItem(
+          `momai_wa_starred_msgs_${activeChatJid}`,
+          JSON.stringify(migrated.keys)
+        )
+      } catch { }
+      return migrated.keys
+    })
+  }, [conversationHistory, activeChatJid])
+
   const togglePinMessage = useCallback(
-    (ts: number) => {
-      setPinnedMessageTimestamps((prev) => {
-        const next = prev.includes(ts) ? prev.filter((t) => t !== ts) : [...prev, ts]
-        writeUiValue(pinnedMessageStorageKey(contactJid), next)
+    (key: string) => {
+      if (!key) return
+      setPinnedMessageKeys((prev) => {
+        const next = prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
+        writeUiValue(pinnedMessageStorageKey(activeChatJid), next)
         return next
       })
     },
-    [contactJid]
+    [activeChatJid]
   )
 
   const toggleStarMessage = useCallback(
-    (ts: number) => {
-      setStarredMessageTimestamps((prev) => {
-        const next = prev.includes(ts) ? prev.filter((t) => t !== ts) : [...prev, ts]
-        writeUiValue(starredMessageStorageKey(contactJid), next)
+    (key: string) => {
+      if (!key) return
+      setStarredMessageKeys((prev) => {
+        const next = prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
+        writeUiValue(starredMessageStorageKey(activeChatJid), next)
         return next
       })
     },
-    [contactJid]
+    [activeChatJid]
   )
 
-  const toggleSelectMessage = useCallback((ts: number) => {
-    setSelectedMessageTimestamps((prev) =>
-      prev.includes(ts) ? prev.filter((t) => t !== ts) : [...prev, ts]
+  const toggleSelectMessage = useCallback((key: string) => {
+    if (!key) return
+    setSelectedMessageKeys((prev) =>
+      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
     )
   }, [])
 
@@ -1577,23 +1829,54 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
     async (messagesToDelete: HistoryLine[], deleteForEveryone: boolean) => {
       if (!messagesToDelete || messagesToDelete.length === 0) return
       const timestampsToDelete = new Set(messagesToDelete.map((m) => m.timestamp))
-      const idsToDelete = new Set(messagesToDelete.map((m) => m.id).filter(Boolean))
+      const idsToDelete = new Set(
+        messagesToDelete.map((m) => historyLineStanzaId(m)).filter(Boolean)
+      )
+      const keysToDelete = new Set(
+        messagesToDelete.map((m) => messageIdentity(m, activeChatJid))
+      )
+      const keyMatchesDelete = (key: string): boolean => {
+        if (keysToDelete.has(key)) return true
+        if (key.startsWith('legacy:')) {
+          const ts = Number(key.slice('legacy:'.length))
+          return timestampsToDelete.has(ts)
+        }
+        return false
+      }
 
-      const snapshot = localHistory
+      const currentHistory = localHistory
+      const removedFromHistory = currentHistory.filter((m) =>
+        keysToDelete.has(messageIdentity(m, activeChatJid))
+      )
+      const removedPinnedKeys = pinnedMessageKeys.filter(keyMatchesDelete)
+      const removedStarredKeys = starredMessageKeys.filter(keyMatchesDelete)
+      const removedSelectedKeys = selectedMessageKeys.filter(keyMatchesDelete)
+      const wasSelectionMode = isSelectionMode
+      const persistKeys = (storageKey: string, keys: string[]) => {
+        if (storageKey.startsWith('momai_wa_pinned_msgs_')) {
+          writeUiValue(pinnedMessageStorageKey(activeChatJid), keys)
+        } else if (storageKey.startsWith('momai_wa_starred_msgs_')) {
+          writeUiValue(starredMessageStorageKey(activeChatJid), keys)
+        }
+      }
 
       // Atualiza estado local imediatamente (com rollback se o envio falhar)
       setLocalHistory((prev) =>
-        prev.filter(
-          (m) =>
-            !timestampsToDelete.has(m.timestamp) &&
-            !(m.id && idsToDelete.has(m.id))
-        )
+        prev.filter((m) => !keysToDelete.has(messageIdentity(m, activeChatJid)))
       )
 
       // Remove de fixadas, favoritadas e selecionadas
-      setPinnedMessageTimestamps((prev) => prev.filter((ts) => !timestampsToDelete.has(ts)))
-      setStarredMessageTimestamps((prev) => prev.filter((ts) => !timestampsToDelete.has(ts)))
-      setSelectedMessageTimestamps((prev) => prev.filter((ts) => !timestampsToDelete.has(ts)))
+      setPinnedMessageKeys((prev) => {
+        const next = prev.filter((key) => !keyMatchesDelete(key))
+        persistKeys(`momai_wa_pinned_msgs_${activeChatJid}`, next)
+        return next
+      })
+      setStarredMessageKeys((prev) => {
+        const next = prev.filter((key) => !keyMatchesDelete(key))
+        persistKeys(`momai_wa_starred_msgs_${activeChatJid}`, next)
+        return next
+      })
+      setSelectedMessageKeys((prev) => prev.filter((key) => !keyMatchesDelete(key)))
       setIsSelectionMode(false)
       setDeleteConfirmTarget(null)
 
@@ -1626,7 +1909,40 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
       }
 
       if (failed) {
-        setLocalHistory(snapshot)
+        // Rollback funcional: reinsere só o que foi removido sobre o histórico
+        // atual, preservando mensagens recebidas enquanto a requisição corria.
+        setLocalHistory((prev) => {
+          const existingKeys = new Set(
+            prev.map((m) => messageIdentity(m, activeChatJid))
+          )
+          const toRestore = removedFromHistory.filter(
+            (m) => !existingKeys.has(messageIdentity(m, activeChatJid))
+          )
+          if (toRestore.length === 0) return prev
+          return [...prev, ...toRestore].sort(
+            (a, b) => (Number(a.timestamp) || 0) - (Number(b.timestamp) || 0)
+          )
+        })
+        if (removedPinnedKeys.length > 0) {
+          setPinnedMessageKeys((prev) => {
+            const next = Array.from(new Set([...prev, ...removedPinnedKeys]))
+            persistKeys(`momai_wa_pinned_msgs_${activeChatJid}`, next)
+            return next
+          })
+        }
+        if (removedStarredKeys.length > 0) {
+          setStarredMessageKeys((prev) => {
+            const next = Array.from(new Set([...prev, ...removedStarredKeys]))
+            persistKeys(`momai_wa_starred_msgs_${activeChatJid}`, next)
+            return next
+          })
+        }
+        if (removedSelectedKeys.length > 0) {
+          setSelectedMessageKeys((prev) =>
+            Array.from(new Set([...prev, ...removedSelectedKeys]))
+          )
+          setIsSelectionMode(wasSelectionMode)
+        }
         showToast(t('panel.delete_failed'))
         return
       }
@@ -1651,7 +1967,17 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
           : t(many ? 'panel.deleted_for_me_many' : 'panel.deleted_for_me_one')
       )
     },
-    [contactJid, localHistory, showToast, t]
+    [
+      activeChatJid,
+      contactJid,
+      localHistory,
+      pinnedMessageKeys,
+      starredMessageKeys,
+      selectedMessageKeys,
+      isSelectionMode,
+      showToast,
+      t
+    ]
   )
 
   const cardRef = useRef<HTMLDivElement>(null)
@@ -1664,6 +1990,54 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   const beginUserSend = useCallback(() => {
     interactionGenRef.current += 1
     return interactionGenRef.current
+  }, [])
+
+  const resetComposer = useCallback(() => {
+    interactionGenRef.current += 1
+    if (abortRef.current) {
+      abortRef.current.abort()
+      abortRef.current = null
+    }
+    if (scrollHighlightTimeoutRef.current) {
+      clearTimeout(scrollHighlightTimeoutRef.current)
+      scrollHighlightTimeoutRef.current = null
+    }
+    setCustomText('')
+    setPastedImages([])
+    setAttachedDocuments([])
+    setReplyingTo(null)
+    setSendError('')
+    setSending(false)
+    setMinimized(false)
+    setShowMediaPicker(false)
+    setShowParticipants(false)
+    setParticipantSearch('')
+    setParticipantsError('')
+    setInputContextMenu(null)
+    setParticipantContextMenu(null)
+    setMessageContextMenu(null)
+    setPinnedContextMenu(null)
+    setReactionPicker(null)
+    setDeleteConfirmTarget(null)
+    setSelectedMessageKeys([])
+    setIsSelectionMode(false)
+    setHoveredMessageKey(null)
+    setHighlightedMessageKey(null)
+    setSelectedImageUrl(null)
+    setSelectedStickerUrl(null)
+    setSelectedVideoUrl(null)
+    setVoiceStatus('idle')
+  }, [])
+
+  const beginAbortableSend = useCallback(() => {
+    if (abortRef.current) abortRef.current.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+    return controller
+  }, [])
+
+  const finishAbortableSend = useCallback((controller: AbortController) => {
+    if (abortRef.current === controller) abortRef.current = null
   }, [])
 
   const handleInputContextMenu = useCallback((e: React.MouseEvent) => {
@@ -1907,6 +2281,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
 
   const handleSelectParticipant = useCallback(
     (p: Participant) => {
+      resetComposer()
       setActiveRecipient({
         jid: p.id,
         name: p.name || p.phone,
@@ -1915,21 +2290,19 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
         fromGroupName: isGroup ? groupName || contact : contact,
         avatar: p.avatar || null
       })
-      setShowParticipants(false)
-      setCustomText('')
     },
-    [contactJid, isGroup, groupName, contact]
+    [contactJid, isGroup, groupName, contact, resetComposer]
   )
 
   const handleReturnToGroup = useCallback(() => {
+    resetComposer()
     setActiveRecipient({
       jid: contactJid,
       name: isGroup ? groupName || contact : contact,
       isGroup,
       avatar: avatarSrc
     })
-    setCustomText('')
-  }, [contactJid, isGroup, groupName, contact, avatarSrc])
+  }, [contactJid, isGroup, groupName, contact, avatarSrc, resetComposer])
 
   const filteredParticipants = useMemo(() => {
     if (!participantSearch.trim()) return participants
@@ -1983,10 +2356,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
 
     if (incomingDraft && consumedDraftRef.current !== incomingDraft) {
       consumedDraftRef.current = incomingDraft
+      resetComposer()
       setCustomText(incomingDraft)
-      setSending(false)
-      setShowMediaPicker(false)
-      interactionGenRef.current += 1
       setTimeout(() => {
         if (inputRef.current) {
           inputRef.current.focus()
@@ -1995,12 +2366,9 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
         }
       }, 50)
     } else if (isNewChat) {
-      setCustomText('')
-      setSending(false)
-      setShowMediaPicker(false)
-      interactionGenRef.current += 1
+      resetComposer()
     }
-  }, [contactJid, data?.initialDraft])
+  }, [contactJid, data?.initialDraft, resetComposer])
 
   useEffect(() => {
     setActiveRecipient({
@@ -2196,27 +2564,11 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
             return true
           }
         }
-
-        // 3. Contact name match (non-generic names like "Paisão")
-        const chatName = (activeRecipient.name || contact || '').trim().toLowerCase()
-        const eventName = (eventData.contactName || eventData.contact || '').trim().toLowerCase()
-        const isGeneric = (n: string) =>
-          !n ||
-          n === 'você' ||
-          n === 'voce' ||
-          n === 'contato' ||
-          n === 'participante' ||
-          n === 'grupo' ||
-          n === 'desconhecido'
-
-        if (!isGeneric(chatName) && !isGeneric(eventName) && chatName === eventName) {
-          return true
-        }
       }
 
       return false
     },
-    [contactJid, activeRecipient.jid, activeRecipient.isGroup, activeRecipient.name, contact, data]
+    [contactJid, activeRecipient.jid, activeRecipient.isGroup, data]
   )
 
   useExtensionEvents({
@@ -2226,13 +2578,16 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
       // overlay aberto nunca receber mensagens novas. Aceita ambos.
       const eventType: string = String(event?.eventType || event?.type || '')
       if (eventType === 'message_reaction') {
-        const targetId = event.data?.messageId || event.data?.targetId
+        if (!isEventForCurrentChat(event.data)) return
+        const targetId = String(
+          event.data?.messageId || event.data?.targetId || event.data?.stanzaId || ''
+        ).trim()
         const emoji = event.data?.emoji || ''
         const fromMe = Boolean(event.data?.fromMe)
         if (targetId) {
           setLocalHistory((prev) =>
             prev.map((line) => {
-              if (line.id !== targetId) return line
+              if (historyLineStanzaId(line) !== targetId) return line
               const current = line.reactions || []
               const withoutSender = fromMe
                 ? current.filter((r) => !r.fromMe)
@@ -2250,7 +2605,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
 
       if (eventType === 'whatsapp.voice_response' || eventType === 'voice_response') {
         const eventContactJid = event.data?.contactJid || event.data?.contact
-        if (eventContactJid && !isSameChat(String(eventContactJid), contactJid)) return
+        if (eventContactJid && !isSameChat(String(eventContactJid), activeChatJid)) return
 
         const status = event.data?.status
         if (status) setVoiceStatus(status)
@@ -2287,6 +2642,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
 
         const incomingLine: HistoryLine = {
           id: event.data?.id || event.data?.stanzaId || undefined,
+          stanzaId: event.data?.stanzaId || undefined,
           direction: 'incoming',
           text: event.data?.message || event.data?.text || '',
           timestamp: event.data?.timestamp || Math.floor(Date.now() / 1000),
@@ -2310,6 +2666,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
       }
 
       if (eventType === 'message_status') {
+        if (!isEventForCurrentChat(event.data)) return
         const targetId =
           event.data?.id ||
           event.data?.messageId ||
@@ -2319,14 +2676,11 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
           event.data?.status !== undefined ? event.data?.status : event.data?.update?.status
         if (targetId && rawStatus !== undefined) {
           const strTargetId = String(targetId).trim()
+          if (!strTargetId) return
           setLocalHistory((prev) =>
             prev.map((line) => {
-              const lineId = line.id ? String(line.id).trim() : ''
-              const stanzaId = (line as any).stanzaId ? String((line as any).stanzaId).trim() : ''
-              const matches =
-                (lineId && (lineId === strTargetId || lineId.endsWith(strTargetId) || strTargetId.endsWith(lineId))) ||
-                (stanzaId && (stanzaId === strTargetId || stanzaId.endsWith(strTargetId) || strTargetId.endsWith(stanzaId)))
-              if (matches) {
+              const lineId = historyLineStanzaId(line)
+              if (lineId && lineId === strTargetId) {
                 return { ...line, status: mergeStatus(line.status, rawStatus) }
               }
               return line
@@ -2352,7 +2706,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
           event.data?.isGif
         if (!hasMsg) return
         const outgoingLine: HistoryLine = {
-          id: event.data?.id || undefined,
+          id: event.data?.id || event.data?.stanzaId || undefined,
+          stanzaId: event.data?.stanzaId || undefined,
           direction: 'outgoing',
           text,
           status: event.data?.status !== undefined ? event.data?.status : 2,
@@ -2411,19 +2766,39 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
       // Sem stanzaId o worker não consegue anexar a citação: enviar sem
       // `quoted` evita o balão local de "respondido" que chega como mensagem
       // comum no aparelho do contato.
-      const quotedReply = currentReply?.id ? currentReply : null
+      const quotedReply =
+        currentReply && historyLineStanzaId(currentReply) ? currentReply : null
       const quotedPayload = quotedReply
         ? buildQuotedPayload(quotedReply, {
           youLabel,
           fallbackFrom: activeRecipient.name || contact
         })
         : null
+      const draftSnapshot = body
+      const imagesSnapshot = [...imagesToSend]
+      const documentsSnapshot = documentsToSend.map((doc) => ({ ...doc }))
+      const replySnapshot = replyingTo
+      const restoreAfterFailure = () => {
+        if (draftSnapshot) {
+          setCustomText((prev) => (prev.trim() ? prev : draftSnapshot))
+        }
+        if (imagesSnapshot.length > 0) {
+          setPastedImages((prev) => (prev.length > 0 ? prev : imagesSnapshot))
+        }
+        if (documentsSnapshot.length > 0) {
+          setAttachedDocuments((prev) => (prev.length > 0 ? prev : documentsSnapshot))
+        }
+        if (replySnapshot) {
+          setReplyingTo((prev) => prev ?? replySnapshot)
+        }
+      }
       setSending(true)
       setCustomText('')
       setReplyingTo(null)
       setPastedImages([])
       setAttachedDocuments([])
       setSendError('')
+      const controller = beginAbortableSend()
       try {
         const res = await fetchCommand({
           toolName: 'send_message',
@@ -2455,12 +2830,13 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
               }
               : {})
           }
-        })
+        }, { signal: controller.signal })
 
-        const resData = await res.json()
+        const resData = await res.json().catch(() => null)
         if (gen !== interactionGenRef.current) return
 
-        if (!resData?.ok) {
+        if (!res.ok || !resData?.ok) {
+          restoreAfterFailure()
           setSendError(t('panel.send_error', { error: resData?.error || t('panel.server_error') }))
           setSending(false)
           setMinimized(false)
@@ -2511,15 +2887,36 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
           dismissAfterEngagement()
         }
       } catch (err: any) {
+        if (controller.signal.aborted) {
+          if (gen === interactionGenRef.current) setSending(false)
+          return
+        }
         if (gen !== interactionGenRef.current) return
+        restoreAfterFailure()
         setSendError(
           t('panel.send_error', { error: err?.message || t('panel.server_error') })
         )
         setSending(false)
         setMinimized(false)
+      } finally {
+        finishAbortableSend(controller)
       }
     },
-    [activeRecipient, isHistoryOverlay, dismissAfterEngagement, isStatus, data?.statusContext, youLabel, replyingTo, message, singleMessageLine, contact, t]
+    [
+      activeRecipient,
+      isHistoryOverlay,
+      dismissAfterEngagement,
+      isStatus,
+      data?.statusContext,
+      youLabel,
+      replyingTo,
+      message,
+      singleMessageLine,
+      contact,
+      t,
+      beginAbortableSend,
+      finishAbortableSend
+    ]
   )
 
   const handleInsertEmoji = useCallback((emoji: string) => {
@@ -2564,6 +2961,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
       const targetJid = activeRecipient.jid
       setSending(true)
       setSendError('')
+      const controller = beginAbortableSend()
       try {
         const res = await fetchCommand({
           toolName: 'send_message',
@@ -2571,10 +2969,10 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
             contact: targetJid,
             sticker: stickerFilename
           }
-        })
-        const resData = await res.json()
+        }, { signal: controller.signal })
+        const resData = await res.json().catch(() => null)
         if (gen !== interactionGenRef.current) return
-        if (resData?.ok) {
+        if (res.ok && resData?.ok) {
           if (isHistoryOverlay) {
             setSending(false)
             setLocalHistory((prev) =>
@@ -2595,12 +2993,25 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
           setSending(false)
         }
       } catch (err: any) {
+        if (controller.signal.aborted) {
+          if (gen === interactionGenRef.current) setSending(false)
+          return
+        }
         if (gen !== interactionGenRef.current) return
         setSendError(t('panel.send_sticker_error', { error: err?.message || t('panel.server_error') }))
         setSending(false)
+      } finally {
+        finishAbortableSend(controller)
       }
     },
-    [activeRecipient.jid, beginUserSend, isHistoryOverlay, dismissAfterEngagement]
+    [
+      activeRecipient.jid,
+      beginUserSend,
+      isHistoryOverlay,
+      dismissAfterEngagement,
+      beginAbortableSend,
+      finishAbortableSend
+    ]
   )
 
   const handleSendGif = useCallback(
@@ -2610,6 +3021,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
       const targetJid = activeRecipient.jid
       setSending(true)
       setSendError('')
+      const controller = beginAbortableSend()
       try {
         const res = await fetchCommand({
           toolName: 'send_message',
@@ -2617,10 +3029,10 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
             contact: targetJid,
             gif: gifUrl
           }
-        })
-        const resData = await res.json()
+        }, { signal: controller.signal })
+        const resData = await res.json().catch(() => null)
         if (gen !== interactionGenRef.current) return
-        if (resData?.ok) {
+        if (res.ok && resData?.ok) {
           if (isHistoryOverlay) {
             setSending(false)
             const isMp4 =
@@ -2650,12 +3062,26 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
           setSending(false)
         }
       } catch (err: any) {
+        if (controller.signal.aborted) {
+          if (gen === interactionGenRef.current) setSending(false)
+          return
+        }
         if (gen !== interactionGenRef.current) return
         setSendError(t('panel.send_gif_error', { error: err?.message || t('panel.server_error') }))
         setSending(false)
+      } finally {
+        finishAbortableSend(controller)
       }
     },
-    [activeRecipient.jid, beginUserSend, isHistoryOverlay, dismissAfterEngagement, t]
+    [
+      activeRecipient.jid,
+      beginUserSend,
+      isHistoryOverlay,
+      dismissAfterEngagement,
+      t,
+      beginAbortableSend,
+      finishAbortableSend
+    ]
   )
 
   const handleQuickReply = useCallback(
@@ -2681,6 +3107,12 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
     : payloadQuickReplies.length > 0
       ? payloadQuickReplies
       : generatedQuickReplies
+  const messageMenuKey = messageContextMenu
+    ? messageIdentity(messageContextMenu.message, activeChatJid)
+    : ''
+  const pinnedMenuKey = pinnedContextMenu
+    ? messageIdentity(pinnedContextMenu.message, activeChatJid)
+    : ''
 
   return (
     <>
@@ -3028,7 +3460,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                             onClick={() => {
                               const currentPinned = pinnedMessages[pinnedIndex % pinnedMessages.length]
                               if (currentPinned) {
-                                scrollToMessage(currentPinned.timestamp)
+                                scrollToMessage(currentPinned)
                               }
                               if (pinnedMessages.length > 1) {
                                 setPinnedIndex((prev) => (prev + 1) % pinnedMessages.length)
@@ -3077,7 +3509,9 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                             type="button"
                             onClick={() => {
                               const currentPinned = pinnedMessages[pinnedIndex % pinnedMessages.length]
-                              togglePinMessage(currentPinned.timestamp)
+                              if (currentPinned) {
+                                togglePinMessage(messageIdentity(currentPinned, activeChatJid))
+                              }
                               showToast(t('page.unpinned_toast', { defaultValue: 'Mensagem desafixada' }))
                             }}
                             className="p-1 rounded-md text-text-muted hover:text-text hover:bg-input/60 transition-colors shrink-0 cursor-pointer"
@@ -3098,6 +3532,11 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                         >
                           {conversationHistory.map((line, i) => {
                             const isOutgoing = line.direction === 'outgoing'
+                            const lineKey = messageIdentity(line, activeChatJid)
+                            const lineDomId = messageDomId(line, activeChatJid)
+                            const isPinned = pinnedMessageKeys.includes(lineKey)
+                            const isStarred = starredMessageKeys.includes(lineKey)
+                            const isSelected = selectedMessageKeys.includes(lineKey)
                             const isNewDay =
                               i === 0 ||
                               isDifferentDay(conversationHistory[i - 1].timestamp, line.timestamp)
@@ -3145,7 +3584,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                             )
 
                             return (
-                              <Fragment key={`${line.timestamp}-${i}`}>
+                              <Fragment key={lineKey}>
                                 {isNewDay && (
                                   <div className="flex justify-center my-2 select-none">
                                     <span className="px-3 py-1 text-[10px] font-medium rounded-lg bg-input/70 text-text-muted border border-border/40 shadow-xs uppercase tracking-wider">
@@ -3157,8 +3596,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                   </div>
                                 )}
                                 <div
-                                  onMouseEnter={() => setHoveredMsgTs(line.timestamp)}
-                                  onMouseLeave={() => setHoveredMsgTs((cur) => cur === line.timestamp ? null : cur)}
+                                  onMouseEnter={() => setHoveredMessageKey(lineKey)}
+                                  onMouseLeave={() => setHoveredMessageKey((cur) => cur === lineKey ? null : cur)}
                                   className={`group/row relative flex items-center gap-2 w-full ${isOutgoing ? 'justify-end' : 'justify-start'
                                     } ${isSameSenderAsPrev ? 'mt-1' : 'mt-2.5'}`}
                                 >
@@ -3175,8 +3614,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                         })
                                       }}
                                       style={{
-                                        opacity: hoveredMsgTs === line.timestamp ? 1 : 0,
-                                        pointerEvents: hoveredMsgTs === line.timestamp ? 'auto' : 'none',
+                                        opacity: hoveredMessageKey === lineKey ? 1 : 0,
+                                        pointerEvents: hoveredMessageKey === lineKey ? 'auto' : 'none',
                                         transition: 'opacity 0.15s ease'
                                       }}
                                       className="p-1 rounded-full bg-card/90 hover:bg-card text-text-muted hover:text-text border border-border/60 shadow-xs cursor-pointer shrink-0 self-center hover:scale-110 active:scale-95"
@@ -3196,15 +3635,15 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                       type="button"
                                       onClick={(e) => {
                                         e.stopPropagation()
-                                        toggleSelectMessage(line.timestamp)
+                                        toggleSelectMessage(lineKey)
                                       }}
-                                      className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${selectedMessageTimestamps.includes(line.timestamp)
+                                      className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${selectedMessageKeys.includes(lineKey)
                                           ? 'bg-accent border-accent text-card'
                                           : 'border-border/60 bg-input/40 hover:border-accent/60'
                                         }`}
                                       aria-label={t('panel.select_message')}
                                     >
-                                      {selectedMessageTimestamps.includes(line.timestamp) && (
+                                      {selectedMessageKeys.includes(lineKey) && (
                                         <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
                                           <polyline points="20 6 9 17 4 12" />
                                         </svg>
@@ -3222,10 +3661,13 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                       </span>
                                     )}
                                     <div
-                                      id={`msg-${line.timestamp}`}
+                                      id={lineDomId}
+                                      data-msg-key={lineKey}
+                                      data-msg-id={historyLineStanzaId(line) || undefined}
+                                      data-msg-ts={line.timestamp}
                                       onClick={() => {
                                         if (isSelectionMode) {
-                                          toggleSelectMessage(line.timestamp)
+                                          toggleSelectMessage(lineKey)
                                         }
                                       }}
                                       onDoubleClick={(e) => {
@@ -3243,9 +3685,9 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                       className={`group/bubble relative select-text flex flex-col max-w-full min-w-0 transition-all ${isStickerMsg || isOnlyEmojiMsg
                                           ? 'bg-transparent border-transparent shadow-none p-0 overflow-visible'
                                           : `rounded-lg shadow-xs border overflow-hidden ${isPureMedia ? 'p-[2px] gap-0' : 'px-2.5 py-1.5 gap-1'
-                                          } ${selectedMessageTimestamps.includes(line.timestamp)
+                                          } ${selectedMessageKeys.includes(lineKey)
                                             ? 'ring-2 ring-accent/60 bg-accent/20'
-                                            : highlightedMessageTs === line.timestamp
+                                            : highlightedMessageKey === lineKey
                                               ? 'ring-2 ring-accent shadow-md animate-pulse'
                                               : ''
                                           } ${getChatBubbleClasses(isOutgoing)}`
@@ -3270,8 +3712,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                             setMessageContextMenu({ x: rect.left, y: rect.bottom + 4, message: line })
                                           }}
                                           style={{
-                                            opacity: hoveredMsgTs === line.timestamp ? 1 : 0,
-                                            pointerEvents: hoveredMsgTs === line.timestamp ? 'auto' : 'none',
+                                            opacity: hoveredMessageKey === lineKey ? 1 : 0,
+                                            pointerEvents: hoveredMessageKey === lineKey ? 'auto' : 'none',
                                             transition: 'opacity 0.15s ease'
                                           }}
                                           className={`absolute top-1 right-1.5 p-0.5 rounded-full z-20 cursor-pointer shadow-xs ${isOutgoing
@@ -3299,9 +3741,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                           }
                                           findLine={(id) => messageById.get(id)}
                                           replyLabel={t('page.reply')}
-                                          onOpenQuote={(ts) => {
-                                            if (ts) scrollToMessage(ts)
-                                          }}
+                                          onOpenQuote={() => scrollToQuotedMessage(line.quoted)}
                                           getImageUrl={getImageUrl}
                                         />
                                       )}
@@ -3329,7 +3769,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
 
                                         const timestampOverlayNode = isPureMedia ? (
                                           <div className="flex items-center gap-1 shrink-0 select-none">
-                                            {pinnedMessageTimestamps.includes(line.timestamp) && (
+                                            {pinnedMessageKeys.includes(lineKey) && (
                                               <span title={t('page.pin')} className="text-white/80 shrink-0">
                                                 <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                                                   <line x1="12" y1="17" x2="12" y2="22" />
@@ -3337,7 +3777,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                                 </svg>
                                               </span>
                                             )}
-                                            {starredMessageTimestamps.includes(line.timestamp) && (
+                                            {starredMessageKeys.includes(lineKey) && (
                                               <span title={t('page.favorite')} className="text-amber-400 shrink-0">
                                                 <svg className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
                                                   <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
@@ -3367,7 +3807,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                               }`}
                                             style={getChatBubbleStyle(isOutgoing)}
                                           >
-                                            {pinnedMessageTimestamps.includes(line.timestamp) && (
+                                            {pinnedMessageKeys.includes(lineKey) && (
                                               <span
                                                 title={t('page.pin')}
                                                 className={
@@ -3382,7 +3822,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                                 </svg>
                                               </span>
                                             )}
-                                            {starredMessageTimestamps.includes(line.timestamp) && (
+                                            {starredMessageKeys.includes(lineKey) && (
                                               <span
                                                 title={t('page.favorite')}
                                                 className="text-highlight shrink-0"
@@ -3570,7 +4010,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                       )}
                                       {!isPureMedia && (
                                         <div className="flex justify-end items-center gap-1.5 mt-0.5 shrink-0">
-                                          {pinnedMessageTimestamps.includes(line.timestamp) && (
+                                          {pinnedMessageKeys.includes(lineKey) && (
                                             <span title={t('page.pin')} className="text-text-muted shrink-0">
                                               <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                                                 <line x1="12" y1="17" x2="12" y2="22" />
@@ -3578,7 +4018,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                               </svg>
                                             </span>
                                           )}
-                                          {starredMessageTimestamps.includes(line.timestamp) && (
+                                          {starredMessageKeys.includes(lineKey) && (
                                             <span title={t('page.favorite')} className="text-highlight shrink-0">
                                               <svg className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
                                                 <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
@@ -3645,8 +4085,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                         })
                                       }}
                                       style={{
-                                        opacity: hoveredMsgTs === line.timestamp ? 1 : 0,
-                                        pointerEvents: hoveredMsgTs === line.timestamp ? 'auto' : 'none',
+                                        opacity: hoveredMessageKey === lineKey ? 1 : 0,
+                                        pointerEvents: hoveredMessageKey === lineKey ? 'auto' : 'none',
                                         transition: 'opacity 0.15s ease'
                                       }}
                                       className="p-1.5 rounded-full bg-card/85 hover:bg-card text-text-muted hover:text-text border border-border/50 shadow-xs cursor-pointer shrink-0 self-center hover:scale-110 active:scale-95"
@@ -3761,6 +4201,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                       >
                         {localHistory.map((line, i) => {
                           const isOutgoing = line.direction === 'outgoing'
+                          const lineKey = messageIdentity(line, activeChatJid)
+                          const lineDomId = messageDomId(line, activeChatJid)
                           const lineSender =
                             line.from ||
                             (isOutgoing
@@ -3790,9 +4232,9 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
 
                           return (
                             <div
-                              key={line.id || `${line.timestamp}-${i}`}
-                              onMouseEnter={() => setHoveredMsgTs(line.timestamp)}
-                              onMouseLeave={() => setHoveredMsgTs((cur) => cur === line.timestamp ? null : cur)}
+                              key={lineKey}
+                              onMouseEnter={() => setHoveredMessageKey(lineKey)}
+                              onMouseLeave={() => setHoveredMessageKey((cur) => cur === lineKey ? null : cur)}
                               className="group/notifrow flex items-center gap-1.5 w-full shrink-0"
                             >
                               {isSelectionMode && (
@@ -3800,15 +4242,15 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation()
-                                    toggleSelectMessage(line.timestamp)
+                                    toggleSelectMessage(lineKey)
                                   }}
-                                  className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${selectedMessageTimestamps.includes(line.timestamp)
+                                  className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${selectedMessageKeys.includes(lineKey)
                                       ? 'bg-accent border-accent text-card'
                                       : 'border-border/60 bg-input/40 hover:border-accent/60'
                                     }`}
                                   aria-label={t('panel.select_message')}
                                 >
-                                  {selectedMessageTimestamps.includes(line.timestamp) && (
+                                  {selectedMessageKeys.includes(lineKey) && (
                                     <svg
                                       className="w-3.5 h-3.5"
                                       viewBox="0 0 24 24"
@@ -3824,10 +4266,13 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                 </button>
                               )}
                               <div
-                                id={`msg-${line.timestamp}`}
+                                id={lineDomId}
+                                data-msg-key={lineKey}
+                                data-msg-id={historyLineStanzaId(line) || undefined}
+                                data-msg-ts={line.timestamp}
                                 onClick={() => {
                                   if (isSelectionMode) {
-                                    toggleSelectMessage(line.timestamp)
+                                    toggleSelectMessage(lineKey)
                                   }
                                 }}
                                 onDoubleClick={(e) => {
@@ -3847,7 +4292,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                   })
                                 }}
                                 className={`group/bubble relative min-h-[3.6rem] rounded-lg bg-input/40 border p-2 select-text flex flex-col justify-center min-w-0 overflow-hidden flex-1 transition-all ${isSelectionMode ? 'cursor-pointer' : ''
-                                  } ${selectedMessageTimestamps.includes(line.timestamp)
+                                  } ${selectedMessageKeys.includes(lineKey)
                                     ? 'ring-2 ring-accent/60 bg-accent/20 border-accent/40'
                                     : 'border-border/30'
                                   }`}
@@ -3861,8 +4306,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                       setMessageContextMenu({ x: rect.left, y: rect.bottom + 4, message: line })
                                     }}
                                     style={{
-                                      opacity: hoveredMsgTs === line.timestamp ? 1 : 0,
-                                      pointerEvents: hoveredMsgTs === line.timestamp ? 'auto' : 'none',
+                                      opacity: hoveredMessageKey === lineKey ? 1 : 0,
+                                      pointerEvents: hoveredMessageKey === lineKey ? 'auto' : 'none',
                                       transition: 'opacity 0.15s ease'
                                     }}
                                     className="absolute top-1 right-1 p-0.5 rounded-full z-20 cursor-pointer shadow-xs bg-card/90 hover:bg-card text-text border border-border/50"
@@ -3899,9 +4344,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                       }
                                       findLine={(id) => messageById.get(id)}
                                       replyLabel={t('page.reply')}
-                                      onOpenQuote={(ts) => {
-                                        if (ts) scrollToMessage(ts)
-                                      }}
+                                      onOpenQuote={() => scrollToQuotedMessage(line.quoted)}
                                       getImageUrl={getImageUrl}
                                     />
                                   </div>
@@ -4100,8 +4543,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                     })
                                   }}
                                   style={{
-                                    opacity: hoveredMsgTs === line.timestamp ? 1 : 0,
-                                    pointerEvents: hoveredMsgTs === line.timestamp ? 'auto' : 'none',
+                                    opacity: hoveredMessageKey === lineKey ? 1 : 0,
+                                    pointerEvents: hoveredMessageKey === lineKey ? 'auto' : 'none',
                                     transition: 'opacity 0.15s ease'
                                   }}
                                   className="p-1.5 rounded-full bg-card/85 hover:bg-card text-text-muted hover:text-text border border-border/50 shadow-xs cursor-pointer shrink-0 self-center hover:scale-110 active:scale-95"
@@ -4214,7 +4657,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
 
                 {replyingTo && (
                   <div
-                    onClick={() => scrollToMessage(replyingTo.timestamp)}
+                    onClick={() => scrollToMessage(replyingTo)}
                     className="flex items-center justify-between gap-2.5 p-2 rounded-lg bg-input/70 border-l-4 border-accent border border-border/40 text-xs mt-2 select-none animate-in fade-in duration-150 cursor-pointer hover:bg-input transition-colors group/reply"
                     style={{ WebkitAppRegion: 'no-drag' } as any}
                   >
@@ -4296,7 +4739,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                         type="button"
                         onClick={() => {
                           setIsSelectionMode(false)
-                          setSelectedMessageTimestamps([])
+                          setSelectedMessageKeys([])
                         }}
                         className="p-1 rounded-md text-text-muted hover:text-text hover:bg-card border border-transparent hover:border-border transition-colors cursor-pointer"
                         title={t('page.cancel_selection', { defaultValue: 'Cancelar seleção' })}
@@ -4305,8 +4748,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                         <XMarkIcon className="w-4 h-4" />
                       </button>
                       <span className="text-xs font-semibold text-text">
-                        {selectedMessageTimestamps.length}{' '}
-                        {selectedMessageTimestamps.length === 1
+                        {selectedMessageKeys.length}{' '}
+                        {selectedMessageKeys.length === 1
                           ? t('page.selected_singular', { defaultValue: 'selecionada' })
                           : t('page.selected_plural', { defaultValue: 'selecionadas' })}
                       </span>
@@ -4315,18 +4758,23 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        disabled={selectedMessageTimestamps.length === 0}
+                        disabled={selectedMessageKeys.length === 0}
                         onClick={async () => {
+                          const selectedSet = new Set(selectedMessageKeys)
                           const selected = allAvailableMessages.filter((m) =>
-                            selectedMessageTimestamps.includes(m.timestamp)
+                            selectedSet.has(messageIdentity(m, activeChatJid))
                           )
                           const text = selected
                             .map((m) => m.text || m.documentName || m.document || '')
                             .filter(Boolean)
                             .join('\n')
                           if (text) {
-                            await copyTextToClipboard(text)
-                            showToast(t('page.copied_clipboard', { defaultValue: 'Copiado para a área de transferência' }))
+                            const copied = await copyTextToClipboard(text)
+                            if (copied) {
+                              showToast(t('page.copied_clipboard', { defaultValue: 'Copiado para a área de transferência' }))
+                            } else {
+                              showToast(copyFailedToast)
+                            }
                           }
                         }}
                         className="p-1.5 rounded-md hover:bg-card text-text-muted hover:text-text disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
@@ -4340,19 +4788,24 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                       </button>
                       <button
                         type="button"
-                        disabled={selectedMessageTimestamps.length === 0}
+                        disabled={selectedMessageKeys.length === 0}
                         onClick={async () => {
+                          const selectedSet = new Set(selectedMessageKeys)
                           const selected = allAvailableMessages.filter((m) =>
-                            selectedMessageTimestamps.includes(m.timestamp)
+                            selectedSet.has(messageIdentity(m, activeChatJid))
                           )
                           const text = selected
                             .map((m) => m.text || m.documentName || '')
                             .filter(Boolean)
                             .join('\n')
                           if (text) {
-                            writePendingShare(text, EXTENSION_ID)
-                            await copyTextToClipboard(text)
-                            showToast(t('page.ready_to_forward', { defaultValue: 'Pronto para encaminhar' }))
+                            const copied = await copyTextToClipboard(text)
+                            if (copied) {
+                              writePendingShare(text, EXTENSION_ID)
+                              showToast(t('page.ready_to_forward', { defaultValue: 'Pronto para encaminhar' }))
+                            } else {
+                              showToast(copyFailedToast)
+                            }
                           }
                         }}
                         className="p-1.5 rounded-md hover:bg-card text-text-muted hover:text-text disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
@@ -4366,11 +4819,11 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                       </button>
                       <button
                         type="button"
-                        disabled={selectedMessageTimestamps.length === 0}
+                        disabled={selectedMessageKeys.length === 0}
                         onClick={() => {
-                          selectedMessageTimestamps.forEach((ts) => {
-                            if (!starredMessageTimestamps.includes(ts)) {
-                              toggleStarMessage(ts)
+                          selectedMessageKeys.forEach((key) => {
+                            if (!starredMessageKeys.includes(key)) {
+                              toggleStarMessage(key)
                             }
                           })
                           showToast(t('page.messages_starred', { defaultValue: 'Mensagens favoritadas' }))
@@ -4385,10 +4838,12 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                       </button>
                       <button
                         type="button"
-                        disabled={selectedMessageTimestamps.length === 0}
+                        disabled={selectedMessageKeys.length === 0}
                         onClick={() => {
-                          const selectedSet = new Set(selectedMessageTimestamps)
-                          const selectedMsgs = allAvailableMessages.filter((m) => selectedSet.has(m.timestamp))
+                          const selectedSet = new Set(selectedMessageKeys)
+                          const selectedMsgs = allAvailableMessages.filter((m) =>
+                            selectedSet.has(messageIdentity(m, activeChatJid))
+                          )
                           if (selectedMsgs.length > 0) {
                             setDeleteConfirmTarget({ messages: selectedMsgs })
                           }
@@ -4655,8 +5110,12 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                   messageContextMenu.message.document ||
                   ''
                 if (textToCopy) {
-                  await copyTextToClipboard(textToCopy)
-                  showToast(t('page.copied_clipboard'))
+                  const copied = await copyTextToClipboard(textToCopy)
+                  if (copied) {
+                    showToast(t('page.copied_clipboard'))
+                  } else {
+                    showToast(copyFailedToast)
+                  }
                 }
               }
             },
@@ -4706,15 +5165,19 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                   messageContextMenu.message.documentName ||
                   ''
                 if (textToForward) {
-                  writePendingShare(textToForward, EXTENSION_ID)
-                  await copyTextToClipboard(textToForward)
-                  showToast(t('page.ready_to_forward'))
+                  const copied = await copyTextToClipboard(textToForward)
+                  if (copied) {
+                    writePendingShare(textToForward, EXTENSION_ID)
+                    showToast(t('page.ready_to_forward'))
+                  } else {
+                    showToast(copyFailedToast)
+                  }
                 }
               }
             },
             {
               id: 'pin',
-              label: pinnedMessageTimestamps.includes(messageContextMenu.message.timestamp) ? t('page.unpin') : t('page.pin'),
+              label: pinnedMessageKeys.includes(messageMenuKey) ? t('page.unpin') : t('page.pin'),
               icon: (
                 <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                   <line x1="12" y1="17" x2="12" y2="22" />
@@ -4722,9 +5185,9 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                 </svg>
               ),
               onClick: () => {
-                togglePinMessage(messageContextMenu.message.timestamp)
+                togglePinMessage(messageMenuKey)
                 showToast(
-                  pinnedMessageTimestamps.includes(messageContextMenu.message.timestamp)
+                  pinnedMessageKeys.includes(messageMenuKey)
                     ? t('page.unpinned_toast')
                     : t('page.pinned_toast')
                 )
@@ -4732,12 +5195,12 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
             },
             {
               id: 'favorite',
-              label: starredMessageTimestamps.includes(messageContextMenu.message.timestamp) ? t('page.unfavorite') : t('page.favorite'),
+              label: starredMessageKeys.includes(messageMenuKey) ? t('page.unfavorite') : t('page.favorite'),
               icon: (
                 <svg
                   className="w-4 h-4"
                   viewBox="0 0 24 24"
-                  fill={starredMessageTimestamps.includes(messageContextMenu.message.timestamp) ? 'currentColor' : 'none'}
+                  fill={starredMessageKeys.includes(messageMenuKey) ? 'currentColor' : 'none'}
                   stroke="currentColor"
                   strokeWidth="1.8"
                   strokeLinecap="round"
@@ -4747,9 +5210,9 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                 </svg>
               ),
               onClick: () => {
-                toggleStarMessage(messageContextMenu.message.timestamp)
+                toggleStarMessage(messageMenuKey)
                 showToast(
-                  starredMessageTimestamps.includes(messageContextMenu.message.timestamp)
+                  starredMessageKeys.includes(messageMenuKey)
                     ? t('panel.favorite_removed')
                     : t('panel.favorite_added')
                 )
@@ -4766,8 +5229,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
               ),
               onClick: () => {
                 setIsSelectionMode(true)
-                if (!selectedMessageTimestamps.includes(messageContextMenu.message.timestamp)) {
-                  setSelectedMessageTimestamps((prev) => [...prev, messageContextMenu.message.timestamp])
+                if (!selectedMessageKeys.includes(messageMenuKey)) {
+                  setSelectedMessageKeys((prev) => [...prev, messageMenuKey])
                 }
               }
             },
@@ -4783,8 +5246,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
               ),
               onClick: () => {
                 setIsSelectionMode(true)
-                if (!selectedMessageTimestamps.includes(messageContextMenu.message.timestamp)) {
-                  setSelectedMessageTimestamps((prev) => [...prev, messageContextMenu.message.timestamp])
+                if (!selectedMessageKeys.includes(messageMenuKey)) {
+                  setSelectedMessageKeys((prev) => [...prev, messageMenuKey])
                 }
               }
             }
@@ -4843,7 +5306,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                 </svg>
               ),
               onClick: () => {
-                scrollToMessage(pinnedContextMenu.message.timestamp)
+                scrollToMessage(pinnedContextMenu.message)
               }
             },
             {
@@ -4856,7 +5319,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                 </svg>
               ),
               onClick: () => {
-                togglePinMessage(pinnedContextMenu.message.timestamp)
+                togglePinMessage(pinnedMenuKey)
                 showToast(t('page.unpinned_toast', { defaultValue: 'Mensagem desafixada' }))
               }
             }
