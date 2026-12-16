@@ -35,20 +35,26 @@ export function useLastMessageWidget(): LastMessageState {
 
   useEffect(() => {
     let cancelled = false
-    async function load(): Promise<void> {
+    let requestSeq = 0
+
+    async function load(force: boolean): Promise<void> {
+      const seq = ++requestSeq
       try {
-        const items = await fetchWidgetHistory(5)
+        const items = await fetchWidgetHistory(5, { force })
+        if (cancelled || seq !== requestSeq) return
         const effective = mergeHistoryWithServer(liveMessagesRef.current, items)
         const last = effective[0] ?? null
         let avatar: string | null = last?.profilePicUrl ?? null
         if (last && !avatar) {
-          const avatars = await fetchAvatars([last.jid]).catch((): Record<string, string> => ({}))
+          const avatars = await fetchAvatars([last.jid], { force }).catch(
+            (): Record<string, string> => ({})
+          )
           avatar = avatars[last.jid] ?? null
         }
-        if (cancelled) return
+        if (cancelled || seq !== requestSeq) return
         setState({ loading: false, error: '', last, avatar })
       } catch (err) {
-        if (cancelled) return
+        if (cancelled || seq !== requestSeq) return
         console.error('[whatsapp/last-message-widget] load failed:', err)
         setState({
           loading: false,
@@ -58,13 +64,26 @@ export function useLastMessageWidget(): LastMessageState {
         })
       }
     }
-    void load()
+
+    void load(true)
     const timer = setInterval(() => {
-      void load()
+      if (typeof document !== 'undefined' && document.hidden) return
+      void load(false)
     }, WIDGET_HISTORY_POLL_MS)
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        void load(true)
+      }
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility)
+    }
     return () => {
       cancelled = true
       clearInterval(timer)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility)
+      }
     }
   }, [liveSignal])
 

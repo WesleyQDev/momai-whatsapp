@@ -69,6 +69,18 @@ describe('useUnreadConversations clears the same chat across JID variants', () =
     expect(current?.isUnread('5511999999999:7@s.whatsapp.net')).toBe(true)
   })
 
+  it('clears every unread JID and the persisted entry through clearUnread', async () => {
+    await mount(['5511999999999@s.whatsapp.net', '5511888888888@s.whatsapp.net'])
+    expect(api?.unreadJids ?? []).toHaveLength(2)
+
+    await act(async () => {
+      api?.clearUnread()
+    })
+
+    expect(api?.unreadJids ?? []).toHaveLength(0)
+    expect(localStorage.getItem('momai_whatsapp_unread_jids')).toBeNull()
+  })
+
   it('keeps read transitions silent in the log', async () => {
     const debugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {})
     try {

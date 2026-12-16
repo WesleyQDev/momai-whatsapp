@@ -63,6 +63,32 @@ export function resolveQrRequestOutcome(
 }
 
 /**
+ * Single-flight wrapper: while a call is in progress every caller awaits the
+ * same promise (including callers asking for different options). Once it
+ * settles the next call starts a fresh request.
+ */
+export function createSingleFlight<TArgs extends unknown[], TResult>(
+  loader: (...args: TArgs) => Promise<TResult>
+): (...args: TArgs) => Promise<TResult> {
+  let inFlight: Promise<TResult> | null = null
+  return (...args: TArgs) => {
+    if (inFlight) return inFlight
+    let loaded: Promise<TResult>
+    try {
+      loaded = Promise.resolve(loader(...args))
+    } catch (err) {
+      loaded = Promise.reject(err)
+    }
+    let promise!: Promise<TResult>
+    promise = loaded.finally(() => {
+      if (inFlight === promise) inFlight = null
+    })
+    inFlight = promise
+    return promise
+  }
+}
+
+/**
  * Sends request_qr and maps every result (including transport failures) to an
  * explicit outcome. Never throws and never returns null.
  */

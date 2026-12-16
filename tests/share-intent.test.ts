@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach } from 'vitest'
 import {
+  MAX_SHARE_TEXT_LENGTH,
   PENDING_SHARE_KEY,
   PENDING_SHARE_MAX_AGE_MS,
   SHARE_EVENT,
-  MAX_SHARE_TEXT_LENGTH,
   clearPendingShare,
   parseShareDetail,
   readPendingShare,
@@ -111,5 +111,32 @@ describe('share-intent contract', () => {
     expect(parseShareDetail({ text: 'stale', at: now - PENDING_SHARE_MAX_AGE_MS - 1 }, now)).toBeNull()
     expect(parseShareDetail({ text: 'no timestamp' }, now)).toBeNull()
     expect(parseShareDetail({ text: 'bad source', source: 'bad source!', at: now }, now)).toBeNull()
+  })
+
+  it('rejects and clears an expired pending share instead of pasting a stale draft', () => {
+    sessionStorage.setItem(
+      PENDING_SHARE_KEY,
+      JSON.stringify({ text: 'old verse', at: Date.now() - PENDING_SHARE_MAX_AGE_MS - 1000 })
+    )
+    expect(readPendingShare()).toBeNull()
+    expect(sessionStorage.getItem(PENDING_SHARE_KEY)).toBeNull()
+  })
+
+  it('rejects payloads without a timestamp or with future clock skew', () => {
+    sessionStorage.setItem(PENDING_SHARE_KEY, JSON.stringify({ text: 'no timestamp' }))
+    expect(readPendingShare()).toBeNull()
+
+    sessionStorage.setItem(
+      PENDING_SHARE_KEY,
+      JSON.stringify({ text: 'future', at: Date.now() + 10 * 60 * 1000 })
+    )
+    expect(readPendingShare()).toBeNull()
+  })
+
+  it('refuses oversized share text', () => {
+    const huge = 'a'.repeat(MAX_SHARE_TEXT_LENGTH + 1)
+    writePendingShare(huge)
+    expect(sessionStorage.getItem(PENDING_SHARE_KEY)).toBeNull()
+    expect(parseShareDetail({ text: huge })).toBeNull()
   })
 })

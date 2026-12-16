@@ -1,19 +1,13 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import sdk from 'momai:sdk'
 import { isSameChat } from '../utils/chatJid'
 import { EXTENSION_ID } from '../services/api'
-
-const STORAGE_KEY = 'momai_whatsapp_unread_jids'
+import { hydrateUiValue, readUiValue, removeUiValue, writeUiValue } from '../utils/uiStorage'
+import { UI_STORAGE_KEYS } from '../utils/uiStorageKeys'
 
 function loadStored(): string[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed.filter((v) => typeof v === 'string') : []
-  } catch {
-    return []
-  }
+  const parsed = readUiValue<unknown>(UI_STORAGE_KEYS.unreadJids, [])
+  return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []
 }
 
 function clearSidebarBadge(): void {
@@ -24,16 +18,29 @@ function clearSidebarBadge(): void {
 
 /**
  * Tracks conversations with unseen incoming messages.
- * Persisted in localStorage so the "nova" badge survives reloads.
- * The sidebar dot is cleared through the host badge contract once read.
+ * Persisted through the SDK UI storage contract so the "nova" badge survives
+ * reloads. The sidebar dot is cleared through the host badge contract once read.
  */
 export function useUnreadConversations() {
   const [unreadJids, setUnreadJids] = useState<string[]>(loadStored)
+  const mutationRef = useRef(0)
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(unreadJids))
-    } catch {}
+    const startedAtMutation = mutationRef.current
+    let cancelled = false
+    void hydrateUiValue<unknown>(UI_STORAGE_KEYS.unreadJids, []).then((stored) => {
+      if (cancelled || mutationRef.current !== startedAtMutation) return
+      const next = Array.isArray(stored)
+        ? stored.filter((v): v is string => typeof v === 'string')
+        : []
+      setUnreadJids((prev) => (prev.length === next.length && prev.every((v, i) => v === next[i]) ? prev : next))
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
     if (unreadJids.length === 0) {
       clearSidebarBadge()
     }
@@ -41,16 +48,31 @@ export function useUnreadConversations() {
 
   const markUnread = useCallback((jid: string) => {
     if (!jid || typeof jid !== 'string' || !jid.includes('@')) return
-    setUnreadJids((prev) => (prev.includes(jid) ? prev : [...prev, jid]))
+    mutationRef.current += 1
+    setUnreadJids((prev) => {
+      if (prev.includes(jid)) return prev
+      const next = [...prev, jid]
+      writeUiValue(UI_STORAGE_KEYS.unreadJids, next)
+      return next
+    })
   }, [])
 
   const markRead = useCallback((jid: string) => {
     if (!jid) return
-    setUnreadJids((prev) =>
-      prev.some((item) => isSameChat(item, jid))
-        ? prev.filter((item) => !isSameChat(item, jid))
-        : prev
-    )
+    mutationRef.current += 1
+    setUnreadJids((prev) => {
+      if (!prev.some((item) => isSameChat(item, jid))) return prev
+      const next = prev.filter((item) => !isSameChat(item, jid))
+      writeUiValue(UI_STORAGE_KEYS.unreadJids, next)
+      return next
+    })
+  }, [])
+
+  const clearUnread = useCallback(() => {
+    mutationRef.current += 1
+    setUnreadJids([])
+    removeUiValue(UI_STORAGE_KEYS.unreadJids)
+    clearSidebarBadge()
   }, [])
 
   const isUnread = useCallback(
@@ -58,5 +80,5 @@ export function useUnreadConversations() {
     [unreadJids]
   )
 
-  return { unreadJids, markUnread, markRead, isUnread }
+  return { unreadJids, markUnread, markRead, clearUnread, isUnread }
 }

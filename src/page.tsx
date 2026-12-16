@@ -8,7 +8,7 @@ import ConnectionQrCard from './components/ConnectionQrCard'
 import MonitoringDropdown from './components/MonitoringDropdown'
 import { api, COMMAND_PATH, EXTENSION_ID } from './services/api'
 import { CONNECTION_QR_CARD_TYPE } from './services/connectionQr'
-import { fetchQrOutcome } from './services/qrRequest'
+import { createSingleFlight, fetchQrOutcome, type QrRequestOutcome } from './services/qrRequest'
 import { resolveSocketTransition, resolveStatsTransition } from './services/disconnectTransition'
 import { useExtensionEvents } from './hooks/useExtensionEvents'
 import { useI18n } from './hooks/useI18n'
@@ -26,7 +26,6 @@ import {
 import { toUnixSeconds, getHistoryMessageKey, mergeHistoryWithServer, normalizeDeletedName, getDeletedNamesMap, rememberDeletedNames, isDeletedByName, toMs } from './utils/historySync'
 import {
   applyRecentConversations,
-  clearRecentConversations,
   emptyRecentConversations,
   isConversationVisible,
   isMessageHiddenByLedger,
@@ -39,8 +38,11 @@ import {
 } from './utils/recentConversations'
 import type { QuotedMessageInfo } from './utils/quoteDisplay'
 import { copyTextToClipboard } from './utils/clipboard'
-import { tryGetApiBaseUrl } from './utils/apiBase'
+import { getApiBaseUrl, tryGetApiBaseUrl } from './utils/apiBase'
 import { isSafeMediaUrl } from './utils/mediaUrl'
+import { hydrateUiValue, readUiValue, removeUiValue, writeUiValue } from './utils/uiStorage'
+import { UI_STORAGE_KEYS } from './utils/uiStorageKeys'
+import { clearUiSessionPersistence } from './services/uiCleanup'
 
 const isDirectMediaUrl = (url: unknown): boolean => isSafeMediaUrl(url)
 
@@ -558,682 +560,29 @@ function WhatsAppIcon({ className = 'w-7 h-7' }: { className?: string }) {
   )
 }
 
-// Fallback labels for tools/params not yet covered by locales; toolLabel/paramLabel prefer t().
-const TOOL_LABELS: Record<string, string> = {
-  send_message: 'Enviar mensagem',
-  list_contacts: 'Listar contatos',
-  add_contact: 'Adicionar contato',
-  remove_contact: 'Remover contato',
-  get_stats: 'Estatísticas',
-  get_history: 'Histórico',
-  get_wa_contacts: 'Buscar contatos',
-  get_wa_groups: 'Buscar grupos'
-}
-
-const PARAM_LABELS: Record<string, string> = {
-  contact: 'Contato ou número',
-  message: 'Mensagem',
-  image: 'Imagem',
-  media: 'Imagem'
-}
-
-const PLACEHOLDERS = [
-  { token: '{contact}', label: 'Contato' },
-  { token: '{message}', label: 'Texto' },
-  { token: '{timestamp}', label: 'Horário' },
-  { token: '{isGroup}', label: 'É grupo' }
-]
-
-const ENTITY_PARAMS = new Set(['contact'])
-
-interface AutomationWhen {
-  contact?: string
-  groupName?: string
-  isGroup?: string
-  startsWith?: string
-  endsWith?: string
-  contains?: string
-}
-
-interface AutomationAction {
-  id?: string
-  target: string
-  tool: string
-  args?: Record<string, unknown>
-  when?: AutomationWhen
-}
-interface CatalogParam {
-  type?: string
-  description?: string
-  default?: unknown
-  enum?: string[]
-}
-interface CatalogTool {
-  name: string
-  description?: string
-  parameters?: { properties?: Record<string, CatalogParam> } | null
-}
-interface CatalogExt {
-  id: string
-  name?: string
-  installed?: boolean
-  enabled?: boolean
-  tools?: CatalogTool[]
-}
-
-function humanizeKey(key: string): string {
-  return key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
-}
-
-type TranslateFn = (key: string, vars?: Record<string, string | number>) => string
-
-function resolveWithFallback(t: TranslateFn, key: string, fallback: string): string {
-  const resolved = t(key)
-  return resolved === key ? fallback : resolved
-}
-
-function toolLabel(t: TranslateFn, name: string): string {
-  return resolveWithFallback(t, `tools.${name}`, TOOL_LABELS[name] || humanizeKey(name))
-}
-
-function paramLabel(t: TranslateFn, name: string): string {
-  return resolveWithFallback(t, `params.${name}`, PARAM_LABELS[name] || humanizeKey(name))
-}
-
-function formatActionArgsI18n(t: TranslateFn, args?: Record<string, unknown>): string {
-  if (!args) return ''
-  return Object.entries(args)
-    .filter(([, v]) => !(typeof v === 'string' && !v.trim()))
-    .map(([k, v]) => {
-      const val = v && typeof v === 'object' ? JSON.stringify(v) : String(v)
-      return `${paramLabel(t, k)}: ${val}`
-    })
-    .join(' · ')
-}
-
-function formatWhenI18n(t: TranslateFn, when?: AutomationWhen): string {
-  if (!when) return ''
-  const parts: string[] = []
-  if (when.contact?.trim()) parts.push(t('automations.contact', { contact: when.contact.trim() }))
-  if (when.groupName?.trim()) parts.push(t('automations.group', { group: when.groupName.trim() }))
-  if (when.isGroup === 'true') parts.push(t('automations.group_messages'))
-  if (when.isGroup === 'false') parts.push(t('automations.direct_messages'))
-  if (when.startsWith?.trim()) parts.push(t('automations.starts_with', { text: when.startsWith.trim() }))
-  if (when.endsWith?.trim()) parts.push(t('automations.ends_with', { text: when.endsWith.trim() }))
-  if (when.contains?.trim()) parts.push(t('automations.contains', { text: when.contains.trim() }))
-  return parts.join(', ')
-}
-
-// Ao editar uma ação, remove valores que são apenas um placeholder solto de
-// outro contexto (ex.: "{event.campo}") salvos por versões antigas.
-const SOLO_PLACEHOLDER = /^\{[a-zA-Z0-9_.]+\}$/
-function cleanSavedArgs(args?: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(args || {})) {
-    if (typeof v === 'string' && SOLO_PLACEHOLDER.test(v.trim())) continue
-    out[k] = v
-  }
-  return out
-}
-
-/**
- * Modal de automações (MOM-115): lê o catálogo de extensões do host e deixa o
- * usuário montar actions (evento → ação) de forma genérica, salvas via
- * set_actions/get_actions.
- */
-function AutomationsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { t } = useI18n()
-  const [catalog, setCatalog] = useState<CatalogExt[]>([])
-  const [actions, setActions] = useState<AutomationAction[]>([])
-  const [loading, setLoading] = useState(true)
-  const [showDraft, setShowDraft] = useState(false)
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
-  const [target, setTarget] = useState('')
-  const [tool, setTool] = useState('')
-  const [draftArgs, setDraftArgs] = useState<Record<string, unknown>>({})
-  const [draftWhen, setDraftWhen] = useState<AutomationWhen>({})
-
-  const load = () => {
-    setLoading(true)
-    Promise.all([
-      api.get('/extensions'),
-      api.post(COMMAND_PATH, { toolName: 'get_actions' })
-    ])
-      .then(([cat, act]) => {
-        const installed = (cat.data || []).filter(
-          (e: any) =>
-            e.installed !== false &&
-            e.enabled !== false &&
-            Array.isArray(e.tools) &&
-            e.tools.length > 0
-        )
-        setCatalog(installed)
-        setActions(act.data?.actions || [])
-        if (installed.length > 0) setTarget((prev) => prev || installed[0].id)
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false))
-  }
-
-  useEffect(() => {
-    if (open) {
-      setShowDraft(false)
-      setEditingId(null)
-      setDraftWhen({})
-      setSaveState('idle')
-      load()
-    }
-  }, [open])
-
-  const targetExt = catalog.find((e) => e.id === target)
-  const toolDef = targetExt?.tools?.find((t) => t.name === tool)
-  const props = toolDef?.parameters?.properties || {}
-
-  function selectTarget(next: string) {
-    setTarget(next)
-    const ext = catalog.find((e) => e.id === next)
-    const first = ext?.tools?.find((t) => t.name !== 'get_actions' && t.name !== 'set_actions') || ext?.tools?.[0]
-    setTool(first?.name || '')
-    setDraftArgs(first ? defaultArgsFor(first) : {})
-  }
-
-  function selectTool(next: string) {
-    setTool(next)
-    const def = targetExt?.tools?.find((t) => t.name === next)
-    setDraftArgs(defaultArgsFor(def))
-  }
-
-  function defaultArgsFor(def?: CatalogTool): Record<string, unknown> {
-    const out: Record<string, unknown> = {}
-    for (const [key, param] of Object.entries(def?.parameters?.properties || {})) {
-      const d = param && param.default
-      // Não pré-preenche placeholders {token} vindos do schema de outra
-      // extensão (ex.: {event.campo}).
-      out[key] = typeof d === 'string' && d.includes('{') ? '' : (d ?? '')
-    }
-    return out
-  }
-
-  function persist(next: AutomationAction[]) {
-    setActions(next)
-    setSaveState('saving')
-    api
-      .post(COMMAND_PATH, { toolName: 'set_actions', args: { actions: next } })
-      .then(() => setSaveState('saved'))
-      .catch(() => setSaveState('error'))
-  }
-
-  function startEdit(a: AutomationAction) {
-    setEditingId(a.id || null)
-    setTarget(a.target)
-    setTool(a.tool)
-    setDraftArgs(cleanSavedArgs(a.args))
-    setDraftWhen(a.when ? { ...a.when } : {})
-    setShowDraft(true)
-  }
-
-  function cancelDraft() {
-    setShowDraft(false)
-    setEditingId(null)
-  }
-
-  function saveDraft() {
-    if (!target || !tool) return
-    const clean: Record<string, unknown> = {}
-    for (const [key, value] of Object.entries(draftArgs)) {
-      if (typeof value === 'string' && !value.trim()) continue
-      clean[key] = value
-    }
-    const cleanWhen: AutomationWhen = {}
-    for (const key of ['contact', 'groupName', 'isGroup', 'startsWith', 'endsWith', 'contains'] as const) {
-      const value = draftWhen[key]
-      if (typeof value === 'string' && value.trim()) cleanWhen[key] = value.trim()
-    }
-    const entry: AutomationAction = {
-      id: editingId || `act-${Date.now()}`,
-      target,
-      tool,
-      args: Object.keys(clean).length ? clean : undefined,
-      when: Object.keys(cleanWhen).length ? cleanWhen : undefined
-    }
-    const next = editingId
-      ? actions.map((a) => (a.id === editingId ? entry : a))
-      : [...actions, entry]
-    persist(next)
-    cancelDraft()
-  }
-
-  if (!open) return null
-
-  return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
-      <div className="w-full max-w-lg bg-card border border-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-border bg-input/40 shrink-0">
-          <h2 className="text-base font-bold text-text">{t('page.automations')}</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-text-muted hover:text-text rounded-lg p-1.5 hover:bg-input transition-colors"
-          >
-            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
-        </div>
-
-        <div className="p-5 space-y-4 overflow-y-auto custom-scrollbar flex-1">
-          <p className="text-xs text-text-muted">
-            {t('page.automations_desc')}
-          </p>
-
-          {loading ? (
-            <p className="text-xs text-text-muted">{t('page.loading_actions')}</p>
-          ) : (
-            <>
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-text">{t('page.actions')}</span>
-                <button
-                  type="button"
-                  onClick={showDraft ? cancelDraft : () => setShowDraft(true)}
-                  className="text-[11px] font-medium text-accent hover:text-accent-muted border border-accent/30 hover:border-accent px-2.5 py-1 rounded-lg transition-colors"
-                >
-                  {showDraft ? t('page.cancel') : t('page.add_action')}
-                </button>
-              </div>
-
-              {actions.length === 0 && !showDraft ? (
-                <p className="text-[11px] text-text-muted">
-                  {t('page.no_automations', { tokens: PLACEHOLDERS.map((p) => p.token).join(', ') })}{' '}
-                  {PLACEHOLDERS.map((p) => p.token).join(', ')}
-                </p>
-              ) : null}
-
-              {actions.map((a, i) => (
-                <div
-                  key={a.id || i}
-                  className="flex items-start justify-between gap-2 bg-input/40 border border-border/50 rounded-xl px-3 py-2"
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-medium text-text">
-                      {catalog.find((e) => e.id === a.target)?.name || a.target}
-                      <span className="text-text-muted"> / </span>
-                      {toolLabel(t, a.tool)}
-                    </div>
-                    {a.when && Object.keys(a.when).length > 0 ? (
-                      <div className="text-[11px] text-accent truncate">
-                        {t('page.when', { condition: formatWhenI18n(t, a.when) })}
-                      </div>
-                    ) : null}
-                    {a.args && Object.keys(a.args).length > 0 ? (
-                      <div className="text-[11px] text-text-muted truncate">{formatActionArgsI18n(t, a.args)}</div>
-                    ) : null}
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => startEdit(a)}
-                      title={t('page.edit')}
-                      aria-label={t('page.edit')}
-                      className="text-text-muted hover:text-accent text-sm p-0.5"
-                    >
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
-                      </svg>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => persist(actions.filter((_, j) => j !== i))}
-                      className="text-text-muted hover:text-error text-sm"
-                      aria-label={t('page.remove')}
-                    >
-                      ×
-                    </button>
-                  </div>
-                </div>
-              ))}
-
-              {showDraft ? (
-                <div className="space-y-3 bg-input/30 border border-border/50 rounded-xl p-3">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-text-muted mb-1">
-                      {t('page.trigger_label')}
-                    </label>
-                    <div className="space-y-2">
-                      <div>
-                        <label className="block text-[11px] font-semibold text-text-muted mb-1">{t('page.trigger_contact')}</label>
-                        <SearchableInput
-                          target="whatsapp"
-                          paramKey="contact"
-                          value={draftWhen.contact ?? ''}
-                          onChange={(v) => setDraftWhen((d) => ({ ...d, contact: v }))}
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-text-muted mb-1">{t('page.trigger_group')}</label>
-                        <input
-                          type="text"
-                          value={draftWhen.groupName ?? ''}
-                          onChange={(e) => setDraftWhen((d) => ({ ...d, groupName: e.target.value }))}
-                          placeholder={t('page.trigger_any')}
-                          className="w-full bg-input border border-border/50 rounded-xl px-3 py-2 text-sm text-text placeholder:text-text-muted focus:outline-none focus:border-accent/50"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-text-muted mb-1">
-                          {t('page.trigger_group_type')}
-                        </label>
-                        <select
-                          value={draftWhen.isGroup ?? ''}
-                          onChange={(e) => setDraftWhen((d) => ({ ...d, isGroup: e.target.value }))}
-                          className="w-full bg-input border border-border/50 rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-accent/50"
-                        >
-                          <option value="">{t('page.trigger_any')}</option>
-                          <option value="true">{t('page.trigger_groups')}</option>
-                          <option value="false">{t('page.trigger_direct')}</option>
-                        </select>
-                      </div>
-
-                      <div className="pt-1 border-t border-border/40">
-                        <label className="block text-[11px] font-semibold text-text-muted mb-1">
-                          {t('page.trigger_starts')}
-                        </label>
-                        <input
-                          type="text"
-                          value={draftWhen.startsWith ?? ''}
-                          onChange={(e) => setDraftWhen((d) => ({ ...d, startsWith: e.target.value }))}
-                          placeholder={t('page.trigger_placeholder_starts')}
-                          className="w-full bg-input border border-border/50 rounded-xl px-3 py-2 text-sm text-text placeholder:text-text-muted focus:outline-none focus:border-accent/50"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-text-muted mb-1">
-                          {t('page.trigger_ends')}
-                        </label>
-                        <input
-                          type="text"
-                          value={draftWhen.endsWith ?? ''}
-                          onChange={(e) => setDraftWhen((d) => ({ ...d, endsWith: e.target.value }))}
-                          placeholder={t('page.trigger_placeholder_ends')}
-                          className="w-full bg-input border border-border/50 rounded-xl px-3 py-2 text-sm text-text placeholder:text-text-muted focus:outline-none focus:border-accent/50"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-text-muted mb-1">
-                          {t('page.trigger_contains')}
-                        </label>
-                        <input
-                          type="text"
-                          value={draftWhen.contains ?? ''}
-                          onChange={(e) => setDraftWhen((d) => ({ ...d, contains: e.target.value }))}
-                          placeholder={t('page.trigger_placeholder_contains')}
-                          className="w-full bg-input border border-border/50 rounded-xl px-3 py-2 text-sm text-text placeholder:text-text-muted focus:outline-none focus:border-accent/50"
-                        />
-                      </div>
-
-                      <p className="text-[10px] text-text-muted">
-                        {t('page.trigger_hint')}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-semibold text-text-muted mb-1">
-                      {t('page.target_ext')}
-                    </label>
-                    <select
-                      value={target}
-                      onChange={(e) => selectTarget(e.target.value)}
-                      className="w-full bg-input border border-border/50 rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-accent/50"
-                    >
-                      {catalog.length === 0 ? (
-                        <option value="">{t('page.target_none')}</option>
-                      ) : null}
-                      {catalog.map((ext) => (
-                        <option key={ext.id} value={ext.id}>
-                          {ext.name || ext.id}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {toolDef ? (
-                    <>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-text-muted mb-1">{t('page.action_label')}</label>
-                        <select
-                          value={tool}
-                          onChange={(e) => selectTool(e.target.value)}
-                          className="w-full bg-input border border-border/50 rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-accent/50"
-                        >
-                          {targetExt?.tools
-                            ?.filter((toolItem) => toolItem.name !== 'get_actions' && toolItem.name !== 'set_actions')
-                            .map((toolItem) => (
-                              <option key={toolItem.name} value={toolItem.name}>
-                                {toolLabel(t, toolItem.name)}
-                              </option>
-                            ))}
-                        </select>
-                      </div>
-
-                      <div className="space-y-2">
-                        {Object.entries(props).map(([key, param]) => (
-                          <div key={key}>
-                            <label className="block text-[11px] font-semibold text-text-muted mb-1">
-                              {paramLabel(t, key)}
-                              {param?.default !== undefined ? t('page.action_prefilled') : ''}
-                            </label>
-                            {param?.enum ? (
-                              <select
-                                value={String(draftArgs[key] ?? '')}
-                                onChange={(e) => setDraftArgs((d) => ({ ...d, [key]: e.target.value }))}
-                                className="w-full bg-input border border-border/50 rounded-xl px-3 py-2 text-sm text-text focus:outline-none focus:border-accent/50"
-                              >
-                                {param.enum.map((opt) => (
-                                  <option key={opt} value={opt}>
-                                    {opt}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : ENTITY_PARAMS.has(key) ? (
-                              <SearchableInput
-                                target={target}
-                                paramKey={key}
-                                value={String(draftArgs[key] ?? '')}
-                                onChange={(v) => setDraftArgs((d) => ({ ...d, [key]: v }))}
-                              />
-                            ) : (
-                              <input
-                                type="text"
-                                value={String(draftArgs[key] ?? '')}
-                                onChange={(e) => setDraftArgs((d) => ({ ...d, [key]: e.target.value }))}
-                                placeholder={param?.description || ''}
-                                className="w-full bg-input border border-border/50 rounded-xl px-3 py-2 text-sm text-text placeholder:text-text-muted focus:outline-none focus:border-accent/50"
-                              />
-                            )}
-                          </div>
-                        ))}
-                      </div>
-
-                      <div className="flex flex-wrap gap-1.5">
-                        {PLACEHOLDERS.map((p) => (
-                          <button
-                            key={p.token}
-                            type="button"
-                            onClick={() =>
-                              setDraftArgs((d) => {
-                                const firstEmpty = Object.keys(props).find(
-                                  (k) => !String(d[k] ?? '').trim()
-                                )
-                                if (!firstEmpty) return d
-                                return { ...d, [firstEmpty]: p.token }
-                              })
-                            }
-                            className="text-[10px] text-text-muted border border-border/50 hover:border-accent/50 hover:text-accent rounded-lg px-2 py-0.5 transition-colors"
-                          >
-                            {p.label} {p.token}
-                          </button>
-                        ))}
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={saveDraft}
-                        className="text-[11px] font-semibold bg-accent hover:bg-accent/90 text-white px-3 py-1.5 rounded-lg transition-colors"
-                      >
-                        {editingId ? t('page.save_changes') : t('page.use_action')}
-                      </button>
-                    </>
-                  ) : null}
-                </div>
-              ) : null}
-            </>
-          )}
-        </div>
-
-        <div className="px-5 py-3 border-t border-border shrink-0 flex items-center justify-between gap-2">
-          <span
-            className={`text-[11px] ${saveState === 'error' ? 'text-error' : saveState === 'saved' ? 'text-dev' : 'text-text-muted'}`}
-          >
-            {saveState === 'saving'
-              ? t('page.saving')
-              : saveState === 'saved'
-                ? t('page.saved')
-                : saveState === 'error'
-                  ? t('page.save_error')
-                  : t('page.auto_save')}
-          </span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-xs font-semibold bg-accent hover:bg-accent/90 text-white px-5 py-2 rounded-xl transition-colors"
-          >
-            {t('panel.close')}
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function SearchableInput({
-  paramKey,
-  target,
-  value,
-  onChange
-}: {
-  paramKey: string
-  target: string
-  value: string
-  onChange: (v: string) => void
-}) {
-  const { t } = useI18n()
-  const [options, setOptions] = useState<string[]>([])
-  const [open, setOpen] = useState(false)
-
-  useEffect(() => {
-    let cancelled = false
-    const listTool = paramKey === 'contact' ? 'get_wa_contacts' : null
-    if (!listTool) return
-    api
-      .post(`/extensions/${target}/command`, { toolName: listTool, args: {} })
-      .then((res: any) => {
-        if (cancelled || !res.ok) return
-        const items = res.data?.contacts
-        const names = (items || [])
-          .map((c: any) => c.displayName || c.name || c.notify || c.phone || '')
-          .filter(Boolean) as string[]
-        setOptions(Array.from(new Set(names)))
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [paramKey, target])
-
-  const normalize = (s: string) =>
-    s
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-
-  const filtered = value.trim()
-    ? options.filter((o) => normalize(o).includes(normalize(value)))
-    : options
-
-  return (
-    <div className="relative">
-      <input
-        type="text"
-        value={value}
-        onChange={(e) => {
-          onChange(e.target.value)
-          setOpen(true)
-        }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setTimeout(() => setOpen(false), 150)}
-        placeholder={options.length > 0 ? t('page.contact_placeholder_search') : t('page.contact_placeholder_number')}
-        className="w-full bg-input border border-border/50 rounded-xl px-3 py-2 text-sm text-text placeholder:text-text-muted focus:outline-none focus:border-accent/50"
-      />
-      {open && filtered.length > 0 ? (
-        <div className="absolute z-20 mt-1 w-full max-h-40 overflow-y-auto bg-card border border-border rounded-xl shadow-xl custom-scrollbar">
-          {filtered.slice(0, 30).map((opt) => (
-            <button
-              key={opt}
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault()
-                onChange(opt)
-                setOpen(false)
-              }}
-              className="block w-full text-left px-3 py-1.5 text-xs text-text hover:bg-accent/15 hover:text-accent transition-colors"
-            >
-              {opt}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
-const LOCAL_STORAGE_SESSION_KEY = 'momai_whatsapp_has_session'
-const LOCAL_STORAGE_STATS_KEY = 'momai_whatsapp_cached_stats'
-const LOCAL_STORAGE_HISTORY_KEY = 'momai_whatsapp_cached_history'
-const LOCAL_STORAGE_CONTACTS_KEY = 'momai_whatsapp_cached_contacts'
-const LOCAL_STORAGE_GROUPS_KEY = 'momai_whatsapp_cached_groups'
-const LOCAL_STORAGE_DELETED_JIDS_KEY = 'momai_whatsapp_deleted_jids'
-
 function getDeletedJidsList(): string[] {
-  try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_DELETED_JIDS_KEY)
-    return raw ? JSON.parse(raw) : []
-  } catch {
-    return []
-  }
+  const list = readUiValue<unknown>(UI_STORAGE_KEYS.deletedJids, [])
+  return Array.isArray(list) ? list.filter((item): item is string => typeof item === 'string') : []
 }
 
 function rememberDeletedJid(jid: string) {
   try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_DELETED_JIDS_KEY)
-    const set = new Set<string>(raw ? JSON.parse(raw) : [])
+    const set = new Set<string>(getDeletedJidsList())
     set.add(jid)
     if (jid.includes(':') && jid.includes('@')) {
       const [user, domain] = jid.split('@')
       set.add(`${user.split(':')[0]}@${domain}`)
     }
-    localStorage.setItem(LOCAL_STORAGE_DELETED_JIDS_KEY, JSON.stringify([...set]))
+    writeUiValue(UI_STORAGE_KEYS.deletedJids, [...set])
   } catch {}
 }
 
 function forgetDeletedJid(jid: string) {
   try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_DELETED_JIDS_KEY)
-    if (!raw) return
-    const list: string[] = JSON.parse(raw)
+    const list = getDeletedJidsList()
+    if (list.length === 0) return
     const next = list.filter((item) => !isSameChat(item, jid))
-    localStorage.setItem(LOCAL_STORAGE_DELETED_JIDS_KEY, JSON.stringify(next))
+    writeUiValue(UI_STORAGE_KEYS.deletedJids, next)
   } catch {}
 }
 
@@ -1251,29 +600,25 @@ function migrateRestoredConversations() {
       '179423064117270@lid',
       '179423064117270'
     ]
-    const raw = localStorage.getItem(LOCAL_STORAGE_DELETED_JIDS_KEY)
-    if (raw) {
-      const list: string[] = JSON.parse(raw)
+    const list = getDeletedJidsList()
+    if (list.length > 0) {
       const next = list.filter((item) => !jids.some((j) => isSameChat(item, j) || item === j))
       if (next.length !== list.length) {
-        localStorage.setItem(LOCAL_STORAGE_DELETED_JIDS_KEY, JSON.stringify(next))
+        writeUiValue(UI_STORAGE_KEYS.deletedJids, next)
       }
     }
   } catch {}
   try {
-    const rawN = localStorage.getItem('momai_whatsapp_deleted_names')
-    if (rawN) {
-      const map = JSON.parse(rawN) || {}
-      const drop = ['piriguetes', 'pireguetes', 'paisao', 'paiso']
-      let changed = false
-      for (const k of Object.keys(map)) {
-        if (drop.includes(k)) {
-          delete map[k]
-          changed = true
-        }
+    const map = { ...getDeletedNamesMap() }
+    const drop = ['piriguetes', 'pireguetes', 'paisao', 'paiso']
+    let changed = false
+    for (const k of Object.keys(map)) {
+      if (drop.includes(k)) {
+        delete map[k]
+        changed = true
       }
-      if (changed) localStorage.setItem('momai_whatsapp_deleted_names', JSON.stringify(map))
     }
+    if (changed) writeUiValue(UI_STORAGE_KEYS.deletedNames, map)
   } catch {}
 }
 try {
@@ -1281,47 +626,45 @@ try {
 } catch {}
 
 function getInitialHasSession(): boolean {
-  try {
-    return localStorage.getItem(LOCAL_STORAGE_SESSION_KEY) === 'true'
-  } catch {
-    return false
-  }
+  return readUiValue<boolean>(UI_STORAGE_KEYS.hasSession, false) === true
 }
 
 function getInitialCachedStats() {
-  try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_STATS_KEY)
-    if (raw) return JSON.parse(raw)
-  } catch {}
+  const raw = readUiValue<unknown>(UI_STORAGE_KEYS.cachedStats, null)
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const stats = raw as { totalMessages?: unknown; monitoredCount?: unknown; syncedContacts?: unknown }
+    return {
+      totalMessages: Number(stats.totalMessages) || 0,
+      monitoredCount: Number(stats.monitoredCount) || 0,
+      syncedContacts: Number(stats.syncedContacts) || 0
+    }
+  }
   return { totalMessages: 0, monitoredCount: 0, syncedContacts: 0 }
 }
 
 function getInitialCachedHistory(): Message[] {
   try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_HISTORY_KEY)
-    if (raw) {
-      const parsed = JSON.parse(raw)
+    const parsed = readUiValue<unknown>(UI_STORAGE_KEYS.cachedHistory, [])
+    if (Array.isArray(parsed)) {
       const deleted = getDeletedJidsList()
       const deletedNames = getDeletedNamesMap()
       const ledger = loadRecentConversations(deleted)
-      if (Array.isArray(parsed)) {
-        return parsed.filter((m: Message) => {
-          if (isDeletedByName(m, deletedNames)) return false
-          if (isMessageHiddenByLedger(ledger, m)) return false
-          const isGroupMsg = Boolean(m.isGroup || m.jid?.endsWith('@g.us'))
-          if (isGroupMsg) {
-            return !deleted.some(
-              (d) => isSameChat(m.jid, d) || isSameChat((m as any).replyJid || '', d)
-            )
-          }
+      return parsed.filter((m: Message) => {
+        if (isDeletedByName(m, deletedNames)) return false
+        if (isMessageHiddenByLedger(ledger, m)) return false
+        const isGroupMsg = Boolean(m.isGroup || m.jid?.endsWith('@g.us'))
+        if (isGroupMsg) {
           return !deleted.some(
-            (d) =>
-              isSameChat(m.jid, d) ||
-              isSameChat(m.senderJid || '', d) ||
-              isSameChat((m as any).replyJid || '', d)
+            (d) => isSameChat(m.jid, d) || isSameChat((m as any).replyJid || '', d)
           )
-        })
-      }
+        }
+        return !deleted.some(
+          (d) =>
+            isSameChat(m.jid, d) ||
+            isSameChat(m.senderJid || '', d) ||
+            isSameChat((m as any).replyJid || '', d)
+        )
+      })
     }
   } catch {}
   return []
@@ -1329,12 +672,9 @@ function getInitialCachedHistory(): Message[] {
 
 function getInitialCachedContacts(): WaContact[] {
   try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_CONTACTS_KEY)
-    if (raw) {
-      const parsed = JSON.parse(raw)
-      if (Array.isArray(parsed)) {
-        return parsed.filter((c: WaContact) => c && c.id && !c.id.endsWith('@lid'))
-      }
+    const parsed = readUiValue<unknown>(UI_STORAGE_KEYS.cachedContacts, [])
+    if (Array.isArray(parsed)) {
+      return parsed.filter((c: WaContact) => c && c.id && !c.id.endsWith('@lid'))
     }
   } catch {}
   return []
@@ -1342,8 +682,8 @@ function getInitialCachedContacts(): WaContact[] {
 
 function getInitialCachedGroups(): WaContact[] {
   try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_GROUPS_KEY)
-    if (raw) return JSON.parse(raw)
+    const parsed = readUiValue<unknown>(UI_STORAGE_KEYS.cachedGroups, [])
+    if (Array.isArray(parsed)) return parsed as WaContact[]
   } catch {}
   return []
 }
@@ -1370,7 +710,7 @@ const _stateCache = {
 
 export default function WhatsAppView() {
   const { locale, t } = useI18n()
-  const { unreadJids, markUnread, markRead } = useUnreadConversations()
+  const { unreadJids, markUnread, markRead, clearUnread } = useUnreadConversations()
   const [connected, _setConnected] = useState(_stateCache.connected)
   const [totalMessages, setTotalMessages] = useState(_stateCache.totalMessages)
   const [syncedContacts, setSyncedContacts] = useState(_stateCache.syncedContacts)
@@ -1397,7 +737,7 @@ export default function WhatsAppView() {
   const pendingQrRef = useRef<string | null>(null)
   const connectedAtRef = useRef<number>(0)
 
-  // Wrappers that also update the module-level cache and localStorage
+  // Wrappers that also update the module-level cache and the UI storage contract
   const setConnected = useCallback((v: boolean) => {
     _stateCache.connected = v
     _setConnected(v)
@@ -1406,22 +746,18 @@ export default function WhatsAppView() {
   const setHasCredentials = useCallback((v: boolean) => {
     _stateCache.hasCredentials = v
     _setHasCredentials(v)
-    try {
-      if (v) {
-        localStorage.setItem(LOCAL_STORAGE_SESSION_KEY, 'true')
-      } else {
-        localStorage.removeItem(LOCAL_STORAGE_SESSION_KEY)
-      }
-    } catch {}
+    if (v) {
+      writeUiValue(UI_STORAGE_KEYS.hasSession, true)
+    } else {
+      removeUiValue(UI_STORAGE_KEYS.hasSession)
+    }
   }, [])
 
   const setHistory = useCallback((action: Message[] | ((prev: Message[]) => Message[])) => {
     _setHistory((prev) => {
       const next = typeof action === 'function' ? action(prev) : action
       _stateCache.history = next
-      try {
-        localStorage.setItem(LOCAL_STORAGE_HISTORY_KEY, JSON.stringify(next.slice(0, 100)))
-      } catch {}
+      writeUiValue(UI_STORAGE_KEYS.cachedHistory, next.slice(0, 100))
       return next
     })
   }, [])
@@ -1433,7 +769,12 @@ export default function WhatsAppView() {
     }
   }, [])
 
-  const qrRequestInFlight = useRef(false)
+  const qrRequesterRef = useRef<
+    ((opts?: { force?: boolean }) => Promise<QrRequestOutcome>) | null
+  >(null)
+  const qrRenderSeqRef = useRef(0)
+  const broadcastChannelRef = useRef<BroadcastChannel | null>(null)
+  const extensionEventHandlerRef = useRef<(event: any) => void>(() => {})
   const editingNameRef = useRef<string | null>(null)
   const editValueRef = useRef('')
   const [editingName, setEditingName] = useState<string | null>(null)
@@ -1482,9 +823,7 @@ export default function WhatsAppView() {
         const raw = typeof action === 'function' ? action(prev) : action
         const next = (raw || []).filter((c) => c && c.id && !c.id.endsWith('@lid'))
         _stateCache.paginatedContacts = next
-        try {
-          localStorage.setItem(LOCAL_STORAGE_CONTACTS_KEY, JSON.stringify(next.slice(0, 50)))
-        } catch {}
+        writeUiValue(UI_STORAGE_KEYS.cachedContacts, next.slice(0, 50))
         return next
       })
     },
@@ -1496,9 +835,7 @@ export default function WhatsAppView() {
       _setPaginatedGroups((prev) => {
         const next = typeof action === 'function' ? action(prev) : action
         _stateCache.paginatedGroups = next
-        try {
-          localStorage.setItem(LOCAL_STORAGE_GROUPS_KEY, JSON.stringify(next.slice(0, 50)))
-        } catch {}
+        writeUiValue(UI_STORAGE_KEYS.cachedGroups, next.slice(0, 50))
         return next
       })
     },
@@ -1599,6 +936,10 @@ export default function WhatsAppView() {
   )
   const [avatarsRefreshing, setAvatarsRefreshing] = useState(false)
   const [avatarByJid, setAvatarByJid] = useState<Record<string, string | null>>({})
+  const avatarByJidRef = useRef(avatarByJid)
+  avatarByJidRef.current = avatarByJid
+  const unreadJidsRef = useRef(unreadJids)
+  unreadJidsRef.current = unreadJids
   const [conversationsPage, setConversationsPage] = useState(1)
   const [conversationsPerPage] = useState(10)
   const [notificationsDisabled, setNotificationsDisabled] = useState(false)
@@ -1607,31 +948,20 @@ export default function WhatsAppView() {
   const notificationDropdownRef = useRef<HTMLDivElement>(null)
   const [showStatusDropdown, setShowStatusDropdown] = useState(false)
   const statusDropdownRef = useRef<HTMLDivElement>(null)
-  const [showAutomations, setShowAutomations] = useState(false)
   const [pinnedJids, setPinnedJids] = useState<string[]>(() => {
-    try {
-      const stored = localStorage.getItem('momai_whatsapp_pinned_jids')
-      return stored ? JSON.parse(stored) : []
-    } catch {
-      return []
-    }
+    const stored = readUiValue<unknown>(UI_STORAGE_KEYS.pinnedJids, [])
+    return Array.isArray(stored) ? stored.filter((item): item is string => typeof item === 'string') : []
   })
   const [starredJids, setStarredJids] = useState<string[]>(() => {
-    try {
-      const stored = localStorage.getItem('momai_whatsapp_starred_jids')
-      return stored ? JSON.parse(stored) : []
-    } catch {
-      return []
-    }
+    const stored = readUiValue<unknown>(UI_STORAGE_KEYS.starredJids, [])
+    return Array.isArray(stored) ? stored.filter((item): item is string => typeof item === 'string') : []
   })
   const [selectedJids, setSelectedJids] = useState<string[]>([])
 
   const togglePinJid = useCallback((jid: string) => {
     setPinnedJids((prev) => {
       const next = prev.includes(jid) ? prev.filter((id) => id !== jid) : [jid, ...prev]
-      try {
-        localStorage.setItem('momai_whatsapp_pinned_jids', JSON.stringify(next))
-      } catch {}
+      writeUiValue(UI_STORAGE_KEYS.pinnedJids, next)
       return next
     })
   }, [])
@@ -1639,9 +969,7 @@ export default function WhatsAppView() {
   const toggleStarJid = useCallback((jid: string) => {
     setStarredJids((prev) => {
       const next = prev.includes(jid) ? prev.filter((id) => id !== jid) : [jid, ...prev]
-      try {
-        localStorage.setItem('momai_whatsapp_starred_jids', JSON.stringify(next))
-      } catch {}
+      writeUiValue(UI_STORAGE_KEYS.starredJids, next)
       return next
     })
   }, [])
@@ -1658,8 +986,18 @@ export default function WhatsAppView() {
     setToastMessage(msg)
     if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current)
     toastTimeoutRef.current = setTimeout(() => {
+      toastTimeoutRef.current = null
       setToastMessage(null)
     }, 2200)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (toastTimeoutRef.current) {
+        clearTimeout(toastTimeoutRef.current)
+        toastTimeoutRef.current = null
+      }
+    }
   }, [])
 
   const [listMenu, setListMenu] = useState<{
@@ -1676,6 +1014,31 @@ export default function WhatsAppView() {
   const [pendingShareText, setPendingShareText] = useState<string | null>(
     () => readPendingShare()?.text ?? null
   )
+
+  useEffect(() => {
+    let cancelled = false
+    void Promise.all([
+      hydrateUiValue<unknown>(UI_STORAGE_KEYS.pinnedJids, []),
+      hydrateUiValue<unknown>(UI_STORAGE_KEYS.starredJids, [])
+    ]).then(([pinned, starred]) => {
+      if (cancelled) return
+      const pinnedList = Array.isArray(pinned)
+        ? pinned.filter((item): item is string => typeof item === 'string')
+        : []
+      if (pinnedList.length > 0) {
+        setPinnedJids((prev) => (prev.length === 0 ? pinnedList : prev))
+      }
+      const starredList = Array.isArray(starred)
+        ? starred.filter((item): item is string => typeof item === 'string')
+        : []
+      if (starredList.length > 0) {
+        setStarredJids((prev) => (prev.length === 0 ? starredList : prev))
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -1905,54 +1268,94 @@ export default function WhatsAppView() {
     }
   }, [conversationsPage, conversationsTotalPages])
 
+  // Single account-scoped UI cleanup routine shared by explicit disconnect,
+  // remote logged_out and the manual reconnect/pairing reset.
+  const cleanupUiSession = useCallback(() => {
+    clearDisconnectGraceTimer()
+    pendingQrRef.current = null
+    qrRenderSeqRef.current += 1
+    clearUiSessionPersistence()
+    clearUnread()
+    _stateCache.connected = false
+    _stateCache.hasCredentials = false
+    _stateCache.totalMessages = 0
+    _stateCache.monitoredCount = 0
+    _stateCache.syncedContacts = 0
+    _stateCache.history = []
+    _stateCache.paginatedContacts = []
+    _stateCache.paginatedGroups = []
+    _stateCache.avatars = {}
+    _stateCache.statsLoaded = false
+    _setConnected(false)
+    _setHasCredentials(false)
+    _setHistory([])
+    _setPaginatedContacts([])
+    _setPaginatedGroups([])
+    setTotalMessages(0)
+    setMonitoredCount(0)
+    setSyncedContacts(0)
+    setStatsLoaded(false)
+    setRecentConversations(emptyRecentConversations())
+    setAvatarByJid({})
+    setPinnedJids([])
+    setStarredJids([])
+    setSelectedJids([])
+    setPendingShareText(null)
+    setQrUrl(null)
+    setQrError(null)
+    if (toastTimeoutRef.current) {
+      clearTimeout(toastTimeoutRef.current)
+      toastTimeoutRef.current = null
+    }
+  }, [clearDisconnectGraceTimer, clearUnread])
+
   const applyQrString = useCallback((qr: string) => {
     // QR scanners require black modules on a solid white background in every
     // app theme, so the colors are fixed here instead of using theme tokens.
+    const seq = ++qrRenderSeqRef.current
     QRCode.toDataURL(qr, {
       width: 256,
       margin: 2,
       color: { dark: '#000000', light: '#ffffff' }
     })
       .then((url) => {
+        if (qrRenderSeqRef.current !== seq) return
         setQrUrl(url)
         setQrError(null)
       })
       .catch((err) => {
+        if (qrRenderSeqRef.current !== seq) return
         console.error('[whatsapp] QR render failed:', err instanceof Error ? err.message : err)
         setQrError('page.qr_failed')
       })
   }, [])
 
   const requestQr = useCallback(
-    async (opts?: { force?: boolean }): Promise<boolean> => {
-      if (qrRequestInFlight.current) return false
-      qrRequestInFlight.current = true
-      try {
-        // Default `force` to false. The worker only wipes the auth dir when
-        // `force: true` is explicitly passed (e.g. an explicit "Reset session"
-        // button). Auto-pairing (beginPairing) must NOT wipe, otherwise we
-        // delete the Baileys creds the worker just decrypted and the user
-        // gets a QR on every page open. The worker now self-heals on
-        // `loggedOut` (background-worker.js) so the QR appears when the
-        // session is genuinely invalid.
-        const outcome = await fetchQrOutcome(api.post, opts?.force ?? false)
-        if (outcome.status === 'ready') {
-          setQrError(null)
-          applyQrString(outcome.qr)
-          return true
-        }
-        if (outcome.status === 'error') {
-          setQrError(outcome.messageKey)
-          console.error('[whatsapp] QR request failed:', outcome.detail ?? outcome.messageKey)
-        }
-        return false
-      } catch (err) {
-        setQrError('page.reconnect_failed')
-        console.error('[whatsapp] QR request failed:', err instanceof Error ? err.message : err)
-        return false
-      } finally {
-        qrRequestInFlight.current = false
+    (opts?: { force?: boolean }): Promise<QrRequestOutcome> => {
+      if (!qrRequesterRef.current) {
+        qrRequesterRef.current = createSingleFlight(
+          async (requestOpts?: { force?: boolean }): Promise<QrRequestOutcome> => {
+            // Default `force` to false. The worker only wipes the auth dir when
+            // `force: true` is explicitly passed (e.g. an explicit "Reset session"
+            // button). Auto-pairing (beginPairing) must NOT wipe, otherwise we
+            // delete the Baileys creds the worker just decrypted and the user
+            // gets a QR on every page open. The worker now self-heals on
+            // `loggedOut` (background-worker.js) so the QR appears when the
+            // session is genuinely invalid.
+            const outcome = await fetchQrOutcome(api.post, requestOpts?.force ?? false)
+            if (outcome.status === 'ready') {
+              setQrError(null)
+              pendingQrRef.current = outcome.qr
+              applyQrString(outcome.qr)
+            } else if (outcome.status === 'error') {
+              setQrError(outcome.messageKey)
+              console.error('[whatsapp] QR request failed:', outcome.detail ?? outcome.messageKey)
+            }
+            return outcome
+          }
+        )
       }
+      return qrRequesterRef.current(opts)
     },
     [applyQrString]
   )
@@ -1966,57 +1369,22 @@ export default function WhatsAppView() {
       if (pendingQrRef.current) {
         applyQrString(pendingQrRef.current)
       } else {
-        requestQr().catch(() => {})
+        void requestQr()
       }
     }, 60_000)
   }, [applyQrString, requestQr])
 
-  const beginPairing = useCallback(() => {
-    clearDisconnectGraceTimer()
-    clearPendingShare()
-    setPendingShareText(null)
-    pendingQrRef.current = null
-    setShowQrFallback(true)
-    setPairingActive(true)
-    setHasCredentials(false)
-    _stateCache.connected = false
-    _stateCache.hasCredentials = false
-    _stateCache.totalMessages = 0
-    _stateCache.monitoredCount = 0
-    _stateCache.syncedContacts = 0
-    _stateCache.history = []
-    _stateCache.paginatedContacts = []
-    _stateCache.paginatedGroups = []
-    _stateCache.statsLoaded = false
-    try {
-      localStorage.removeItem(LOCAL_STORAGE_SESSION_KEY)
-      localStorage.removeItem(LOCAL_STORAGE_STATS_KEY)
-      localStorage.removeItem(LOCAL_STORAGE_HISTORY_KEY)
-      localStorage.removeItem(LOCAL_STORAGE_CONTACTS_KEY)
-      localStorage.removeItem(LOCAL_STORAGE_GROUPS_KEY)
-      localStorage.removeItem(LOCAL_STORAGE_DELETED_JIDS_KEY)
-      clearRecentConversations()
-    } catch {}
-    setHistory([])
-    setPaginatedContacts([])
-    setPaginatedGroups([])
-    setTotalMessages(0)
-    setMonitoredCount(0)
-    setSyncedContacts(0)
-    setRecentConversations(emptyRecentConversations())
-    setQrUrl(null)
-    setQrError(null)
-    qrRequestInFlight.current = false
-    // No `force: true` — see comment in requestQr above.
-    requestQr().catch(() => {})
-  }, [
-    clearDisconnectGraceTimer,
-    requestQr,
-    setHasCredentials,
-    setHistory,
-    setPaginatedContacts,
-    setPaginatedGroups
-  ])
+  const beginPairing = useCallback(
+    (opts?: { force?: boolean }): Promise<QrRequestOutcome> => {
+      cleanupUiSession()
+      setShowQrFallback(true)
+      setPairingActive(true)
+      setHasCredentials(false)
+      // No `force: true` — see comment in requestQr above.
+      return requestQr({ force: opts?.force ?? false })
+    },
+    [cleanupUiSession, requestQr, setHasCredentials]
+  )
 
   const loadAvatars = useCallback(async (jids: string[], opts?: { force?: boolean }) => {
     const unique = [...new Set(jids.filter((j) => typeof j === 'string' && j.includes('@')))]
@@ -2050,12 +1418,19 @@ export default function WhatsAppView() {
     }
   }, [])
 
+  const statsRequestSeqRef = useRef(0)
+  const historyRequestSeqRef = useRef(0)
+  const contactsRequestSeqRef = useRef(0)
+  const groupsRequestSeqRef = useRef(0)
+
   const loadStats = useCallback(async () => {
+    const seq = ++statsRequestSeqRef.current
     try {
       const { data } = await api.post(COMMAND_PATH, {
         toolName: 'get_stats',
         args: {}
       })
+      if (seq !== statsRequestSeqRef.current) return
       if (!data) return
       if (data.ok === false) return
       const isConnected = Boolean(data.connected)
@@ -2068,6 +1443,7 @@ export default function WhatsAppView() {
         setPairingActive(false)
         setConnectionStatus('connected')
         setShowQrFallback(false)
+        qrRenderSeqRef.current += 1
         setQrUrl(null)
         pendingQrRef.current = null
         setHasCredentials(true)
@@ -2128,17 +1504,16 @@ export default function WhatsAppView() {
       setTotalMessages(msgs)
       setSyncedContacts(synced)
       setMonitoredCount(monitored)
-      // Update module-level cache and localStorage so tab switches & app restarts are instant
+      // Update module-level cache and UI storage so tab switches & app restarts are instant
       _stateCache.totalMessages = msgs
       _stateCache.syncedContacts = synced
       _stateCache.monitoredCount = monitored
       _stateCache.statsLoaded = true
-      try {
-        localStorage.setItem(
-          LOCAL_STORAGE_STATS_KEY,
-          JSON.stringify({ totalMessages: msgs, monitoredCount: monitored, syncedContacts: synced })
-        )
-      } catch {}
+      writeUiValue(UI_STORAGE_KEYS.cachedStats, {
+        totalMessages: msgs,
+        monitoredCount: monitored,
+        syncedContacts: synced
+      })
       if (data.qr) {
         pendingQrRef.current = data.qr
         if (showQrFallback || pairingActive || !_stateCache.hasCredentials) {
@@ -2148,7 +1523,7 @@ export default function WhatsAppView() {
       }
     } catch {
     } finally {
-      setStatsLoaded(true)
+      if (seq === statsRequestSeqRef.current) setStatsLoaded(true)
     }
   }, [
     clearDisconnectGraceTimer,
@@ -2163,11 +1538,13 @@ export default function WhatsAppView() {
 
   const loadHistory = useCallback(async () => {
     if (explicitDisconnectRef.current) return
+    const seq = ++historyRequestSeqRef.current
     try {
       const { data } = await api.post(COMMAND_PATH, {
         toolName: 'get_history',
         args: {}
       })
+      if (seq !== historyRequestSeqRef.current) return
       if (data?.history && Array.isArray(data.history)) {
         const deletedJids = getDeletedJidsList()
         const deletedNames = getDeletedNamesMap()
@@ -2210,6 +1587,7 @@ export default function WhatsAppView() {
 
   const loadPaginatedContacts = useCallback(
     async (page: number, search: string) => {
+      const seq = ++contactsRequestSeqRef.current
       setContactsLoading(true)
       try {
         const { data } = await api.post(COMMAND_PATH, {
@@ -2220,6 +1598,7 @@ export default function WhatsAppView() {
             search: search.trim()
           }
         })
+        if (seq !== contactsRequestSeqRef.current) return null
         if (data?.contacts && Array.isArray(data.contacts)) {
           const isSearch = Boolean(search.trim())
           if (data.contacts.length > 0 || isSearch) {
@@ -2234,7 +1613,7 @@ export default function WhatsAppView() {
       } catch {
         return null
       } finally {
-        setContactsLoading(false)
+        if (seq === contactsRequestSeqRef.current) setContactsLoading(false)
       }
     },
     [contactsPerPage, loadAvatars, setPaginatedContacts]
@@ -2242,6 +1621,7 @@ export default function WhatsAppView() {
 
   const loadPaginatedGroups = useCallback(
     async (page: number, search: string) => {
+      const seq = ++groupsRequestSeqRef.current
       setGroupsLoading(true)
       try {
         const { data } = await api.post(COMMAND_PATH, {
@@ -2252,6 +1632,7 @@ export default function WhatsAppView() {
             search: search.trim()
           }
         })
+        if (seq !== groupsRequestSeqRef.current) return null
         if (data?.contacts && Array.isArray(data.contacts)) {
           const isSearch = Boolean(search.trim())
           if (data.contacts.length > 0 || isSearch) {
@@ -2266,7 +1647,7 @@ export default function WhatsAppView() {
       } catch {
         return null
       } finally {
-        setGroupsLoading(false)
+        if (seq === groupsRequestSeqRef.current) setGroupsLoading(false)
       }
     },
     [groupsPerPage, loadAvatars, setPaginatedGroups]
@@ -2484,21 +1865,15 @@ export default function WhatsAppView() {
     setPairingActive(true)
     setHasCredentials(false)
     setConnected(false)
-    setHistory([])
-    setPaginatedContacts([])
-    setPaginatedGroups([])
-    setTotalMessages(0)
-    setMonitoredCount(0)
-    setSyncedContacts(0)
-    setQrUrl(null)
+    cleanupUiSession()
     try {
       await api.post(COMMAND_PATH, {
         toolName: 'disconnect',
         args: {}
       })
     } catch {}
-    beginPairing()
-  }, [beginPairing, clearDisconnectGraceTimer, setHistory, setConnected, setHasCredentials])
+    await beginPairing()
+  }, [beginPairing, cleanupUiSession, clearDisconnectGraceTimer, setConnected, setHasCredentials])
 
   const [generatingQr, setGeneratingQr] = useState(false)
 
@@ -2508,13 +1883,9 @@ export default function WhatsAppView() {
     clearDisconnectGraceTimer()
     setShowQrFallback(true)
     try {
-      beginPairing()
       setConnected(false)
-      const outcome = await fetchQrOutcome(api.post, true)
-      if (outcome.status === 'ready') {
-        pendingQrRef.current = outcome.qr
-        applyQrString(outcome.qr)
-      } else if (outcome.status === 'error') {
+      const outcome = await beginPairing({ force: true })
+      if (outcome.status === 'error') {
         setQrError(outcome.messageKey)
         console.error('[whatsapp] QR reconnect failed:', outcome.detail ?? outcome.messageKey)
       }
@@ -2524,7 +1895,7 @@ export default function WhatsAppView() {
     } finally {
       setGeneratingQr(false)
     }
-  }, [beginPairing, applyQrString, clearDisconnectGraceTimer, setConnected])
+  }, [beginPairing, clearDisconnectGraceTimer, setConnected])
 
   const openConversationOverlay = useCallback((convo: ConversationSummary) => {
     const { jid, latestIncoming: contextMsg, turns } = convo
@@ -2768,10 +2139,27 @@ export default function WhatsAppView() {
     }
   }, [clearDisconnectGraceTimer])
 
-  // BroadcastChannel listener para sincronização instantânea com a janela de overlay
-  useEffect(() => {
+  const postBroadcastMessage = useCallback((payload: unknown) => {
     try {
-      const bc = new BroadcastChannel('momai-whatsapp-channel')
+      const existing = broadcastChannelRef.current
+      if (existing) {
+        existing.postMessage(payload)
+        return
+      }
+      const temp = new BroadcastChannel('momai-whatsapp-channel')
+      temp.postMessage(payload)
+      temp.close()
+    } catch {}
+  }, [])
+
+  // BroadcastChannel listener para sincronização instantânea com a janela de overlay.
+  // O canal é criado uma única vez e lê valores voláteis via refs para nunca
+  // fechar/reabrir a cada atualização de avatar.
+  useEffect(() => {
+    let bc: BroadcastChannel | null = null
+    try {
+      bc = new BroadcastChannel('momai-whatsapp-channel')
+      broadcastChannelRef.current = bc
       bc.onmessage = (event) => {
         if (event.data?.type === 'message_sent' && event.data?.data) {
           const d = event.data.data
@@ -2790,7 +2178,7 @@ export default function WhatsAppView() {
               direction: 'outgoing',
               isGroup: isGroupMsg,
               groupName: d.groupName || null,
-              profilePicUrl: d.profilePicUrl || avatarByJid[jid] || null,
+              profilePicUrl: d.profilePicUrl || avatarByJidRef.current[jid] || null,
               quoted: d.quoted || undefined,
               sticker: d.sticker,
               image: d.image,
@@ -2822,15 +2210,16 @@ export default function WhatsAppView() {
           )
         }
       }
-      return () => {
-        bc.close()
-      }
     } catch {}
-  }, [avatarByJid, loadAvatars, markRead, setHistory])
+    return () => {
+      if (broadcastChannelRef.current === bc) broadcastChannelRef.current = null
+      try {
+        bc?.close()
+      } catch {}
+    }
+  }, [loadAvatars, markRead, setHistory])
 
-  useExtensionEvents({
-    onEvent: useCallback(
-      (event: any) => {
+  extensionEventHandlerRef.current = (event: any) => {
         if (event.eventType === 'badge_update' && event.data?.contactJid) {
           const badgeCount = event.data?.count
           if (badgeCount === 0 || badgeCount === '0' || badgeCount === false) return
@@ -2866,6 +2255,7 @@ export default function WhatsAppView() {
             setConnectionStatus('connected')
             setShowQrFallback(false)
             setPairingActive(false)
+            qrRenderSeqRef.current += 1
             setQrUrl(null)
             pendingQrRef.current = null
             setHasCredentials(true)
@@ -2954,7 +2344,7 @@ export default function WhatsAppView() {
                 direction: 'outgoing',
                 isGroup: isGroupMsg,
                 groupName: d.groupName || null,
-                profilePicUrl: d.profilePicUrl || avatarByJid[jid] || null,
+                profilePicUrl: d.profilePicUrl || avatarByJidRef.current[jid] || null,
                 quoted: d.quoted || undefined,
                 sticker: d.sticker,
                 image: d.image,
@@ -2973,21 +2363,17 @@ export default function WhatsAppView() {
               })
               if (jid) void loadAvatars([jid])
 
-              try {
-                const bc = new BroadcastChannel('momai-whatsapp-channel')
-                bc.postMessage({
-                  type: 'message_sent_sync',
-                  data: {
-                    ...d,
-                    ...outgoingMsg,
-                    contact: d.contact || d.contactName || outgoingMsg.from,
-                    contactName: d.contactName || d.contact,
-                    contactJid: jid,
-                    jid
-                  }
-                })
-                bc.close()
-              } catch {}
+              postBroadcastMessage({
+                type: 'message_sent_sync',
+                data: {
+                  ...d,
+                  ...outgoingMsg,
+                  contact: d.contact || d.contactName || outgoingMsg.from,
+                  contactName: d.contactName || d.contact,
+                  contactJid: jid,
+                  jid
+                }
+              })
             }
           }
           if (event.eventType === 'whatsapp_notification' && event.data) {
@@ -3060,6 +2446,7 @@ export default function WhatsAppView() {
             setConnectionStatus('connected')
             setShowQrFallback(false)
             setPairingActive(false)
+            qrRenderSeqRef.current += 1
             setQrUrl(null)
             pendingQrRef.current = null
             setHasCredentials(true)
@@ -3088,32 +2475,10 @@ export default function WhatsAppView() {
           }
           return
         }
-      },
-      [
-        loadHistory,
-        loadAvatars,
-        setHistory,
-        applyQrString,
-        tryFinishContactSync,
-        loadStats,
-        beginPairing,
-        clearDisconnectGraceTimer,
-        startDisconnectGraceTimer,
-        loadPaginatedContacts,
-        loadPaginatedGroups,
-        contactsPage,
-        contactSearch,
-        groupsPage,
-        groupSearch,
-        pairingActive,
-        showQrFallback,
-        hasCredentials,
-        connected,
-        setConnected,
-        markUnread,
-        markRead
-      ]
-    )
+  }
+
+  useExtensionEvents({
+    onEvent: useCallback((event: any) => extensionEventHandlerRef.current(event), [])
   })
 
   // Reconcilia o "nova" local com o worker (fonte da bolinha): se o worker
@@ -3127,12 +2492,13 @@ export default function WhatsAppView() {
       const server = res?.data?.unread
       if (!Array.isArray(server)) return
       const serverList = server.map((v: unknown) => String(v))
-      if (unreadJids.length > 0) {
-        const stale = unreadJids.filter((jid) => !serverList.some((s) => isSameChat(s, jid)))
+      const currentUnread = unreadJidsRef.current
+      if (currentUnread.length > 0) {
+        const stale = currentUnread.filter((jid) => !serverList.some((s) => isSameChat(s, jid)))
         stale.forEach((jid) => markRead(jid))
       }
     } catch {}
-  }, [unreadJids, markRead])
+  }, [markRead])
 
   useEffect(() => {
     if (connected) void reconcileUnread()

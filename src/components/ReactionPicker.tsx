@@ -7,10 +7,13 @@ import {
 } from '@heroicons/react/24/outline'
 import { EMOJI_CATEGORIES, isFlagEmoji, getEmojiTwemojiUrl } from '../data/emojis'
 import { useI18n } from '../hooks/useI18n'
+import { hydrateUiValue, readUiValue, writeUiValue } from '../utils/uiStorage'
+import { UI_STORAGE_KEYS } from '../utils/uiStorageKeys'
 
 export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏']
 
-const RECENT_REACTIONS_KEY = 'momai_whatsapp_recent_reactions'
+const sanitizeReactions = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
 
 export interface ReactionPickerProps {
   x: number
@@ -115,22 +118,27 @@ export default function ReactionPicker({
   const [showExtended, setShowExtended] = useState(false)
   const [search, setSearch] = useState('')
   const [activeCategory, setActiveCategory] = useState<string>('smileys')
-  const [recentEmojis, setRecentEmojis] = useState<string[]>([])
+  const [recentEmojis, setRecentEmojis] = useState<string[]>(() =>
+    sanitizeReactions(readUiValue<unknown>(UI_STORAGE_KEYS.recentReactions, []))
+  )
   const [pos, setPos] = useState({ top: y, left: x })
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(RECENT_REACTIONS_KEY)
-      if (saved) setRecentEmojis(JSON.parse(saved))
-    } catch {}
+    let cancelled = false
+    void hydrateUiValue<unknown>(UI_STORAGE_KEYS.recentReactions, []).then((saved) => {
+      if (cancelled) return
+      const list = sanitizeReactions(saved)
+      if (list.length > 0) setRecentEmojis(list)
+    })
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   const handleSelect = (emoji: string) => {
-    try {
-      const nextRecent = [emoji, ...recentEmojis.filter((e) => e !== emoji)].slice(0, 24)
-      setRecentEmojis(nextRecent)
-      localStorage.setItem(RECENT_REACTIONS_KEY, JSON.stringify(nextRecent))
-    } catch {}
+    const nextRecent = [emoji, ...recentEmojis.filter((e) => e !== emoji)].slice(0, 24)
+    setRecentEmojis(nextRecent)
+    writeUiValue(UI_STORAGE_KEYS.recentReactions, nextRecent)
     onSelectReaction(emoji)
   }
 

@@ -1,4 +1,6 @@
 import { isSameChat } from './chatJid'
+import { readUiValue, removeUiValue, writeUiValue } from './uiStorage'
+import { UI_STORAGE_KEYS } from './uiStorageKeys'
 
 /**
  * Extension-owned ledger for the "Últimas Mensagens" list.
@@ -383,20 +385,16 @@ function parseStore(raw: unknown): RecentConversationsStore | null {
 
 function readRecentConversations(): RecentConversationsStore {
   try {
-    if (typeof localStorage === 'undefined') return emptyRecentConversations()
-    const raw = localStorage.getItem(RECENT_CONVERSATIONS_STORAGE_KEY)
-    if (!raw) return emptyRecentConversations()
-    return parseStore(JSON.parse(raw)) || emptyRecentConversations()
+    const rawStore = readUiValue<unknown>(UI_STORAGE_KEYS.recentConversations, null)
+    if (!rawStore) return emptyRecentConversations()
+    return parseStore(rawStore) || emptyRecentConversations()
   } catch {
     return emptyRecentConversations()
   }
 }
 
 export function persistRecentConversations(store: RecentConversationsStore): void {
-  try {
-    if (typeof localStorage === 'undefined') return
-    localStorage.setItem(RECENT_CONVERSATIONS_STORAGE_KEY, JSON.stringify(store))
-  } catch {}
+  writeUiValue(UI_STORAGE_KEYS.recentConversations, store)
 }
 
 /**
@@ -436,8 +434,5 @@ export function loadRecentConversations(
 }
 
 export function clearRecentConversations(): void {
-  try {
-    if (typeof localStorage === 'undefined') return
-    localStorage.removeItem(RECENT_CONVERSATIONS_STORAGE_KEY)
-  } catch {}
+  removeUiValue(UI_STORAGE_KEYS.recentConversations)
 }

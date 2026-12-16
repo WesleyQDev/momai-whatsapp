@@ -53,15 +53,21 @@ export function useUnreadWidget(limit = 3): UnreadWidgetState {
 
   useEffect(() => {
     let cancelled = false
-    async function load(): Promise<void> {
+    let requestSeq = 0
+
+    async function load(force: boolean): Promise<void> {
+      const seq = ++requestSeq
       try {
-        const [connection, history] = await Promise.all([fetchConnection(), fetchWidgetHistory(20)])
-        if (cancelled) return
+        const [connection, history] = await Promise.all([
+          fetchConnection({ force }),
+          fetchWidgetHistory(20, { force })
+        ])
+        if (cancelled || seq !== requestSeq) return
         const effective = mergeHistoryWithServer(liveMessagesRef.current, history)
         const latest = groupLatestByConversation(effective, limit)
         const missing = latest.filter((item) => !item.profilePicUrl).map((item) => item.jid)
-        const avatars = await fetchAvatars(missing).catch((): Record<string, string> => ({}))
-        if (cancelled) return
+        const avatars = await fetchAvatars(missing, { force }).catch((): Record<string, string> => ({}))
+        if (cancelled || seq !== requestSeq) return
         setState({
           loading: false,
           connected: connection.connected,
@@ -73,7 +79,7 @@ export function useUnreadWidget(limit = 3): UnreadWidgetState {
           error: ''
         })
       } catch (err) {
-        if (cancelled) return
+        if (cancelled || seq !== requestSeq) return
         console.error('[whatsapp/unread-widget] load failed:', err)
         setState((prev) => ({
           ...prev,
@@ -82,12 +88,26 @@ export function useUnreadWidget(limit = 3): UnreadWidgetState {
         }))
       }
     }
-    void load()
+
+    void load(true)
     const timer = setInterval(() => {
-      void load()
+      if (typeof document !== 'undefined' && document.hidden) return
+      void load(false)
     }, WIDGET_HISTORY_POLL_MS)
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        void load(true)
+      }
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility)
+    }
     return () => {
+      cancelled = true
       clearInterval(timer)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility)
+      }
     }
   }, [liveSignal, limit])
 
