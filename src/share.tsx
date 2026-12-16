@@ -60,6 +60,16 @@ export default function WhatsAppShareCard({
   const [sentSuccess, setSentSuccess] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (successTimerRef.current) {
+        clearTimeout(successTimerRef.current)
+        successTimerRef.current = null
+      }
+    }
+  }, [])
 
   useEffect(() => {
     if (textareaRef.current) {
@@ -262,7 +272,9 @@ export default function WhatsAppShareCard({
       const resData = await res.json().catch(() => null)
       if (res.ok && resData?.ok !== false) {
         setSentSuccess(true)
-        setTimeout(() => {
+        if (successTimerRef.current) clearTimeout(successTimerRef.current)
+        successTimerRef.current = setTimeout(() => {
+          successTimerRef.current = null
           onSuccess?.()
         }, 1200)
       } else {

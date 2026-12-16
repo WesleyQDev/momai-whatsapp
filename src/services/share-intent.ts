@@ -10,17 +10,35 @@
 export const PENDING_SHARE_KEY = 'momai_whatsapp_pending_share'
 export const SHARE_EVENT = 'momai_whatsapp_share'
 
+/** Pending shares are transient: an old draft must never be pasted days later. */
+export const PENDING_SHARE_TTL_MS = 10 * 60 * 1000
+export const MAX_PENDING_SHARE_TEXT_LENGTH = 10_000
+
 export interface PendingShare {
   text: string
   source?: string
   at?: number
 }
 
+function isValidShareText(text: unknown): text is string {
+  return (
+    typeof text === 'string' &&
+    text.trim().length > 0 &&
+    text.length <= MAX_PENDING_SHARE_TEXT_LENGTH
+  )
+}
+
+function isFreshPendingShare(at: number | undefined, now = Date.now()): boolean {
+  if (typeof at !== 'number' || !Number.isFinite(at) || at <= 0) return false
+  if (at > now + 60_000) return false
+  return now - at <= PENDING_SHARE_TTL_MS
+}
+
 function parsePayload(raw: string | null | undefined): PendingShare | null {
   if (!raw) return null
   try {
     const parsed = JSON.parse(raw)
-    if (!parsed || typeof parsed.text !== 'string' || !parsed.text.trim()) return null
+    if (!parsed || !isValidShareText(parsed.text)) return null
     return {
       text: parsed.text,
       source: typeof parsed.source === 'string' ? parsed.source : undefined,
@@ -34,7 +52,7 @@ function parsePayload(raw: string | null | undefined): PendingShare | null {
 export function parseShareDetail(detail: unknown): PendingShare | null {
   if (!detail || typeof detail !== 'object') return null
   const { text, source, at } = detail as Record<string, unknown>
-  if (typeof text !== 'string' || !text.trim()) return null
+  if (!isValidShareText(text)) return null
   return {
     text,
     source: typeof source === 'string' ? source : undefined,
@@ -45,7 +63,13 @@ export function parseShareDetail(detail: unknown): PendingShare | null {
 export function readPendingShare(): PendingShare | null {
   try {
     if (typeof sessionStorage === 'undefined') return null
-    return parsePayload(sessionStorage.getItem(PENDING_SHARE_KEY))
+    const pending = parsePayload(sessionStorage.getItem(PENDING_SHARE_KEY))
+    if (!pending) return null
+    if (!isFreshPendingShare(pending.at)) {
+      sessionStorage.removeItem(PENDING_SHARE_KEY)
+      return null
+    }
+    return pending
   } catch {
     return null
   }
@@ -53,6 +77,7 @@ export function readPendingShare(): PendingShare | null {
 
 export function writePendingShare(text: string, source?: string): void {
   try {
+    if (!isValidShareText(text)) return
     if (typeof sessionStorage === 'undefined') return
     sessionStorage.setItem(
       PENDING_SHARE_KEY,

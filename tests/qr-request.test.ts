@@ -1,5 +1,9 @@
-import { describe, it, expect } from 'vitest'
-import { resolveQrRequestOutcome, fetchQrOutcome } from '../src/services/qrRequest'
+import { describe, it, expect, vi } from 'vitest'
+import {
+  createSingleFlight,
+  resolveQrRequestOutcome,
+  fetchQrOutcome
+} from '../src/services/qrRequest'
 
 describe('qr request outcome is never silent', () => {
   it('resolves a response carrying a qr string as ready', () => {
@@ -67,6 +71,32 @@ describe('sdk envelope failures carry the real cause', () => {
   it('unwraps a successful envelope around a qr worker result', () => {
     const outcome = resolveQrRequestOutcome({ ok: true, data: { ok: true, qr: 'qr-payload' } })
     expect(outcome).toEqual({ status: 'ready', qr: 'qr-payload' })
+  })
+})
+
+describe('qr request single-flight', () => {
+  it('shares the in-flight request even when a forced request arrives', async () => {
+    let resolveRequest!: (value: string) => void
+    const loader = vi.fn(
+      (_force: boolean) =>
+        new Promise<string>((resolve) => {
+          resolveRequest = resolve
+        })
+    )
+    const request = createSingleFlight(loader)
+
+    const first = request(false)
+    const second = request(true)
+
+    expect(loader).toHaveBeenCalledTimes(1)
+    expect(loader).toHaveBeenCalledWith(false)
+    resolveRequest('qr-first')
+    await expect(first).resolves.toBe('qr-first')
+    await expect(second).resolves.toBe('qr-first')
+
+    loader.mockResolvedValueOnce('qr-next')
+    await expect(request(true)).resolves.toBe('qr-next')
+    expect(loader).toHaveBeenCalledTimes(2)
   })
 })
 

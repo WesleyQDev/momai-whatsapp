@@ -98,9 +98,19 @@ export default function ConnectionQrCard({ data }: { data?: Partial<ConnectionQr
   // connected card back to the pairing view.
   const stateRef = useRef<CardState>(state)
   const liveRef = useRef(isLivePayload(data))
+  const mountedRef = useRef(true)
+  const requestInFlightRef = useRef(false)
+  const requestSeqRef = useRef(0)
   useEffect(() => {
     stateRef.current = state
   }, [state])
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      requestSeqRef.current += 1
+    }
+  }, [])
 
   const applyQr = useCallback((qrValue: string, expiresInSeconds: number) => {
     if (!qrValue) return
@@ -119,6 +129,8 @@ export default function ConnectionQrCard({ data }: { data?: Partial<ConnectionQr
         // Only a card from the current pairing window follows the live stream;
         // history cards stay snapshots (and never revive each other).
         if (!liveRef.current || stateRef.current === 'connected') return
+        // A live QR supersedes any older request_qr response still in flight.
+        requestSeqRef.current += 1
         applyQr(event.data.qr, Number(event.data.expiresIn))
         return
       }
@@ -126,6 +138,7 @@ export default function ConnectionQrCard({ data }: { data?: Partial<ConnectionQr
         event?.eventType === 'authenticated' ||
         (event?.eventType === 'connection_status' && event.data?.status === 'connected')
       ) {
+        requestSeqRef.current += 1
         setState('connected')
       }
     },
@@ -185,10 +198,13 @@ export default function ConnectionQrCard({ data }: { data?: Partial<ConnectionQr
   }, [state])
 
   const requestCode = useCallback(async () => {
-    if (requesting) return
+    if (requestInFlightRef.current) return
+    requestInFlightRef.current = true
+    const seq = ++requestSeqRef.current
     setRequesting(true)
     try {
       const outcome = await fetchQrOutcome(api.post, false)
+      if (!mountedRef.current || seq !== requestSeqRef.current) return
       if (outcome.status === 'ready') {
         applyQr(outcome.qr, outcome.expiresIn ?? DEFAULT_CONNECTION_QR_TTL_SECONDS)
       } else if (outcome.status === 'pending') {
@@ -199,9 +215,10 @@ export default function ConnectionQrCard({ data }: { data?: Partial<ConnectionQr
         setState('error')
       }
     } finally {
-      setRequesting(false)
+      requestInFlightRef.current = false
+      if (mountedRef.current) setRequesting(false)
     }
-  }, [applyQr, requesting])
+  }, [applyQr])
 
   // The worker may have produced the QR after this card was created (or before
   // it mounted): a live pending card asks for it once instead of waiting for a

@@ -1,5 +1,22 @@
 declare module 'momai:sdk' {
-  const sdk: any
+  export interface SdkStorageGetOpts {
+    version?: string
+  }
+  export interface SdkStorageSetOpts {
+    version?: string
+    ttlMs?: number
+  }
+  export interface SdkStorage {
+    get<T = any>(key: string, opts?: SdkStorageGetOpts): Promise<T | null> | T | null
+    set(key: string, value: any, opts?: SdkStorageSetOpts): Promise<void> | void
+    delete(key: string, opts?: SdkStorageGetOpts): Promise<void> | void
+    listKeys?(opts?: { prefix?: string; limit?: number }): Promise<string[]> | string[]
+  }
+  export interface SdkLike {
+    storage?: SdkStorage
+    [key: string]: any
+  }
+  const sdk: SdkLike
   export default sdk
   export interface ContextMenuOption {
     id?: string

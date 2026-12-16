@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { isSameChat } from '../utils/chatJid'
-
-const STORAGE_KEY = 'momai_wa_history_overlay_open'
+import { readUiValue } from '../utils/uiStorage'
+import { UI_STORAGE_KEYS } from '../utils/uiStorageKeys'
 // Mesmo TTL do worker (15s) com heartbeat de 5s: se o `closed` se perder, a
 // conversa some do NOVA junto com a supressão de notificações do worker.
 const PRESENCE_TTL_MS = 15 * 1000
@@ -10,7 +10,7 @@ const PRESENCE_TTL_MS = 15 * 1000
  * JIDs com overlay de contatos (chat) aberto neste momento.
  *
  * O panel anuncia `history_overlay_opened/heartbeat/closed` no
- * BroadcastChannel `momai-whatsapp-channel` e espelha em localStorage (para
+ * BroadcastChannel `momai-whatsapp-channel` e espelha no storage da UI (para
  * leitura instantânea na montagem). TTL expira sozinho se o overlay fechar
  * sem avisar. Usado pelo widget NOVA para ocultar a conversa que já está
  * sendo vista no chat aberto.
@@ -23,9 +23,11 @@ export function useHistoryOverlayPresence(): string[] {
 
     const readStorage = () => {
       try {
-        const raw = localStorage.getItem(STORAGE_KEY)
-        if (!raw) return
-        const parsed = JSON.parse(raw)
+        const parsed = readUiValue<{ jid?: string; at?: number } | null>(
+          UI_STORAGE_KEYS.historyOverlayPresence,
+          null
+        )
+        if (!parsed) return
         const jid = String(parsed?.jid || '')
         const at = Number(parsed?.at || 0)
         if (jid && at) seen.set(jid, at)

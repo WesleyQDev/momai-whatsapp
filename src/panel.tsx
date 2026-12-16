@@ -36,8 +36,23 @@ import MediaPicker from './components/MediaPicker'
 import { QuotedMessage } from './components/QuotedMessage'
 import { copyTextToClipboard } from './utils/clipboard'
 import { getApiBaseUrl } from './utils/apiBase'
+import { defineUiKey, hashStorageSegment, readUiValue, removeUiValue, writeUiValue } from './utils/uiStorage'
+import { UI_STORAGE_KEYS } from './utils/uiStorageKeys'
 import ReactionPicker from './components/ReactionPicker'
 import MessageStatusIcon from './components/MessageStatusIcon'
+
+const pinnedMessageStorageKey = (contactJid: string) =>
+  defineUiKey<number[]>({
+    sdkKey: `ui_pinned_msgs_${hashStorageSegment(contactJid)}`,
+    legacyKey: `momai_wa_pinned_msgs_${contactJid}`
+  })
+const starredMessageStorageKey = (contactJid: string) =>
+  defineUiKey<number[]>({
+    sdkKey: `ui_starred_msgs_${hashStorageSegment(contactJid)}`,
+    legacyKey: `momai_wa_starred_msgs_${contactJid}`
+  })
+const sanitizeTimestamps = (value: unknown): number[] =>
+  Array.isArray(value) ? value.filter((item): item is number => typeof item === 'number') : []
 
 interface AttachedDocument {
   id: string
@@ -1472,22 +1487,12 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
       setTimeout(() => setHighlightedMessageTs(null), 1800)
     }
   }, [])
-  const [pinnedMessageTimestamps, setPinnedMessageTimestamps] = useState<number[]>(() => {
-    try {
-      const raw = localStorage.getItem(`momai_wa_pinned_msgs_${contactJid}`)
-      return raw ? JSON.parse(raw) : []
-    } catch {
-      return []
-    }
-  })
-  const [starredMessageTimestamps, setStarredMessageTimestamps] = useState<number[]>(() => {
-    try {
-      const raw = localStorage.getItem(`momai_wa_starred_msgs_${contactJid}`)
-      return raw ? JSON.parse(raw) : []
-    } catch {
-      return []
-    }
-  })
+  const [pinnedMessageTimestamps, setPinnedMessageTimestamps] = useState<number[]>(() =>
+    sanitizeTimestamps(readUiValue(pinnedMessageStorageKey(contactJid), []))
+  )
+  const [starredMessageTimestamps, setStarredMessageTimestamps] = useState<number[]>(() =>
+    sanitizeTimestamps(readUiValue(starredMessageStorageKey(contactJid), []))
+  )
   const [selectedMessageTimestamps, setSelectedMessageTimestamps] = useState<number[]>([])
   const [isSelectionMode, setIsSelectionMode] = useState(false)
   const [highlightedMessageTs, setHighlightedMessageTs] = useState<number | null>(null)
@@ -1540,9 +1545,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
     (ts: number) => {
       setPinnedMessageTimestamps((prev) => {
         const next = prev.includes(ts) ? prev.filter((t) => t !== ts) : [...prev, ts]
-        try {
-          localStorage.setItem(`momai_wa_pinned_msgs_${contactJid}`, JSON.stringify(next))
-        } catch { }
+        writeUiValue(pinnedMessageStorageKey(contactJid), next)
         return next
       })
     },
@@ -1553,9 +1556,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
     (ts: number) => {
       setStarredMessageTimestamps((prev) => {
         const next = prev.includes(ts) ? prev.filter((t) => t !== ts) : [...prev, ts]
-        try {
-          localStorage.setItem(`momai_wa_starred_msgs_${contactJid}`, JSON.stringify(next))
-        } catch { }
+        writeUiValue(starredMessageStorageKey(contactJid), next)
         return next
       })
     },
@@ -2086,7 +2087,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   // substituiria este chat). Mesmo contato entra ao vivo aqui via eventos e
   // não gera bolinha/NOVA; outro contato sinaliza só pela bolinha + NOVA.
   // Divulga em 3 canais: worker (supressão + badge), BroadcastChannel e
-  // localStorage (widget NOVA filtra a conversa aberta).
+  // storage da UI (widget NOVA filtra a conversa aberta).
   useEffect(() => {
     if (!isHistoryOverlay || !contactJid) return
     const targetJid = contactJid
@@ -2097,18 +2098,19 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
         bc.close()
       } catch { }
       try {
-        const key = 'momai_wa_history_overlay_open'
         if (state === 'closed') {
-          const raw = localStorage.getItem(key)
-          if (raw) {
-            try {
-              if (JSON.parse(raw)?.jid === targetJid) localStorage.removeItem(key)
-            } catch {
-              localStorage.removeItem(key)
-            }
+          const current = readUiValue<{ jid?: string; at?: number } | null>(
+            UI_STORAGE_KEYS.historyOverlayPresence,
+            null
+          )
+          if (current?.jid === targetJid) {
+            removeUiValue(UI_STORAGE_KEYS.historyOverlayPresence)
           }
         } else {
-          localStorage.setItem(key, JSON.stringify({ jid: targetJid, at: Date.now() }))
+          writeUiValue(UI_STORAGE_KEYS.historyOverlayPresence, {
+            jid: targetJid,
+            at: Date.now()
+          })
         }
       } catch { }
       try {

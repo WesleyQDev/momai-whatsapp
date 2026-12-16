@@ -126,6 +126,56 @@ describe('ConnectionQrCard', () => {
     expect(qrImg()).toBeNull()
   })
 
+  it('ignores a stale request_qr response after a live qr_code event', async () => {
+    let resolveRequest!: (value: unknown) => void
+    sdkMocks.apiPost.mockReturnValue(
+      new Promise((resolve) => {
+        resolveRequest = resolve
+      })
+    )
+    render({ state: 'pending', generatedAt: Date.now() })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(sdkMocks.apiPost).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      __emitExtensionEvent({ eventType: 'qr_code', data: { qr: '2@live', expiresIn: 55 } })
+    })
+    await flush()
+
+    resolveRequest({ ok: true, data: { qr: '2@stale', expiresIn: 10 } })
+    await flush()
+
+    expect(container.textContent).toContain('O código expira em 55')
+    expect(qrImg()).toBeTruthy()
+  })
+
+  it('keeps the connected state when a late request_qr succeeds', async () => {
+    let resolveRequest!: (value: unknown) => void
+    sdkMocks.apiPost.mockReturnValue(
+      new Promise((resolve) => {
+        resolveRequest = resolve
+      })
+    )
+    render({ state: 'pending', generatedAt: Date.now() })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    act(() => {
+      __emitExtensionEvent({ eventType: 'connection_status', data: { status: 'connected' } })
+    })
+    await flush()
+    expect(container.textContent).toContain('WhatsApp conectado')
+
+    resolveRequest({ ok: true, data: { qr: '2@stale', expiresIn: 30 } })
+    await flush()
+
+    expect(container.textContent).toContain('WhatsApp conectado')
+    expect(qrImg()).toBeNull()
+  })
+
   it('offers a fresh code when the shown QR already expired', async () => {
     render({ state: 'ready', qr: '2@old', expiresIn: 30, generatedAt: Date.now() - 60000 })
     await flush()

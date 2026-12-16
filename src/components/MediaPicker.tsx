@@ -10,6 +10,8 @@ import { StarIcon as OutlineStarIcon } from '@heroicons/react/24/outline'
 import { EMOJI_CATEGORIES, EmojiItem, isFlagEmoji, getEmojiTwemojiUrl } from '../data/emojis'
 import { useI18n } from '../hooks/useI18n'
 import { fetchTrendingGifs, searchGifs, GifItem } from '../services/tenorService'
+import { hydrateUiValue, readUiValue, writeUiValue } from '../utils/uiStorage'
+import { UI_STORAGE_KEYS } from '../utils/uiStorageKeys'
 
 interface MediaPickerProps {
   height?: number
@@ -22,9 +24,8 @@ interface MediaPickerProps {
   loadingStickers?: boolean
 }
 
-const RECENT_EMOJIS_KEY = 'momai_whatsapp_recent_emojis'
-const RECENT_STICKERS_KEY = 'momai_whatsapp_recent_stickers'
-const FAV_STICKERS_KEY = 'momai_whatsapp_favorite_stickers'
+const sanitizeStringList = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
 
 // Session cache (module scope) so switching tabs or reopening the picker shows
 // the previous GIF results instantly instead of loading again. Capped FIFO.
@@ -132,12 +133,18 @@ export default function MediaPicker({
   const [activeTab, setActiveTab] = useState<'emoji' | 'gif' | 'sticker'>('emoji')
   const [emojiSearch, setEmojiSearch] = useState('')
   const [activeEmojiCategory, setActiveEmojiCategory] = useState<string>('smileys')
-  const [recentEmojis, setRecentEmojis] = useState<string[]>([])
+  const [recentEmojis, setRecentEmojis] = useState<string[]>(() =>
+    sanitizeStringList(readUiValue<unknown>(UI_STORAGE_KEYS.recentEmojis, []))
+  )
 
   // Stickers state & categories
   const [stickerFilter, setStickerFilter] = useState<'all' | 'recents' | 'favorites'>('all')
-  const [recentStickers, setRecentStickers] = useState<string[]>([])
-  const [favoriteStickers, setFavoriteStickers] = useState<string[]>([])
+  const [recentStickers, setRecentStickers] = useState<string[]>(() =>
+    sanitizeStringList(readUiValue<unknown>(UI_STORAGE_KEYS.recentStickers, []))
+  )
+  const [favoriteStickers, setFavoriteStickers] = useState<string[]>(() =>
+    sanitizeStringList(readUiValue<unknown>(UI_STORAGE_KEYS.favoriteStickers, []))
+  )
 
   // GIFs state
   const [gifSearch, setGifSearch] = useState('')
@@ -150,16 +157,20 @@ export default function MediaPicker({
 
   // Carregar dados locais (recentes e favoritos)
   useEffect(() => {
-    try {
-      const savedEmojis = localStorage.getItem(RECENT_EMOJIS_KEY)
-      if (savedEmojis) setRecentEmojis(JSON.parse(savedEmojis))
-
-      const savedRecentStickers = localStorage.getItem(RECENT_STICKERS_KEY)
-      if (savedRecentStickers) setRecentStickers(JSON.parse(savedRecentStickers))
-
-      const savedFavStickers = localStorage.getItem(FAV_STICKERS_KEY)
-      if (savedFavStickers) setFavoriteStickers(JSON.parse(savedFavStickers))
-    } catch {}
+    let cancelled = false
+    const hydrate = (key: typeof UI_STORAGE_KEYS.recentEmojis, apply: (value: string[]) => void) => {
+      void hydrateUiValue<unknown>(key, []).then((value) => {
+        if (cancelled) return
+        const list = sanitizeStringList(value)
+        if (list.length > 0) apply(list)
+      })
+    }
+    hydrate(UI_STORAGE_KEYS.recentEmojis, setRecentEmojis)
+    hydrate(UI_STORAGE_KEYS.recentStickers, setRecentStickers)
+    hydrate(UI_STORAGE_KEYS.favoriteStickers, setFavoriteStickers)
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   // Fechar com tecla ESC
@@ -205,9 +216,7 @@ export default function MediaPicker({
     onSelectEmoji(emoji)
     setRecentEmojis((prev) => {
       const next = [emoji, ...prev.filter((e) => e !== emoji)].slice(0, 32)
-      try {
-        localStorage.setItem(RECENT_EMOJIS_KEY, JSON.stringify(next))
-      } catch {}
+      writeUiValue(UI_STORAGE_KEYS.recentEmojis, next)
       return next
     })
   }
@@ -217,9 +226,7 @@ export default function MediaPicker({
     onSelectSticker(filename)
     setRecentStickers((prev) => {
       const next = [filename, ...prev.filter((f) => f !== filename)].slice(0, 30)
-      try {
-        localStorage.setItem(RECENT_STICKERS_KEY, JSON.stringify(next))
-      } catch {}
+      writeUiValue(UI_STORAGE_KEYS.recentStickers, next)
       return next
     })
     onClose()
@@ -231,9 +238,7 @@ export default function MediaPicker({
     setFavoriteStickers((prev) => {
       const exists = prev.includes(filename)
       const next = exists ? prev.filter((f) => f !== filename) : [filename, ...prev]
-      try {
-        localStorage.setItem(FAV_STICKERS_KEY, JSON.stringify(next))
-      } catch {}
+      writeUiValue(UI_STORAGE_KEYS.favoriteStickers, next)
       return next
     })
   }

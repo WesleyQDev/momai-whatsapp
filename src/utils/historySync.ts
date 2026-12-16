@@ -1,3 +1,6 @@
+import { readUiValue, removeUiValue, writeUiValue } from './uiStorage'
+import { UI_STORAGE_KEYS } from './uiStorageKeys'
+
 export interface SyncableMessage {
   jid: string
   timestamp: number
@@ -58,7 +61,7 @@ export function mergeHistoryWithServer<T extends SyncableMessage>(prev: T[], ser
   return [...optimisticMissing, ...server].slice(0, 100)
 }
 
-export const DELETED_NAMES_STORAGE_KEY = 'momai_whatsapp_deleted_names'
+export const DELETED_NAMES_STORAGE_KEY = UI_STORAGE_KEYS.deletedNames.legacyKey
 
 /** Normaliza nome de conversa para comparar tombstones (acentos/emoji/case). */
 export function normalizeDeletedName(value: unknown): string {
@@ -75,29 +78,25 @@ export function normalizeDeletedName(value: unknown): string {
 }
 
 export function getDeletedNamesMap(): Record<string, number> {
-  try {
-    if (typeof localStorage === 'undefined') return {}
-    const raw = localStorage.getItem(DELETED_NAMES_STORAGE_KEY)
-    if (raw) {
-      const parsed = JSON.parse(raw)
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed
-    }
-  } catch {}
+  const parsed = readUiValue<unknown>(UI_STORAGE_KEYS.deletedNames, {})
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    return parsed as Record<string, number>
+  }
   return {}
 }
 
 export function rememberDeletedNames(names: Array<string | null | undefined>) {
-  try {
-    if (typeof localStorage === 'undefined') return
-    const raw = localStorage.getItem(DELETED_NAMES_STORAGE_KEY)
-    const map: Record<string, number> = raw ? JSON.parse(raw) || {} : {}
-    const now = Date.now()
-    for (const n of names) {
-      const norm = normalizeDeletedName(n || '')
-      if (norm && norm.length >= 3) map[norm] = now
-    }
-    localStorage.setItem(DELETED_NAMES_STORAGE_KEY, JSON.stringify(map))
-  } catch {}
+  const map = { ...getDeletedNamesMap() }
+  const now = Date.now()
+  for (const n of names) {
+    const norm = normalizeDeletedName(n || '')
+    if (norm && norm.length >= 3) map[norm] = now
+  }
+  writeUiValue(UI_STORAGE_KEYS.deletedNames, map)
+}
+
+export function clearDeletedNames(): void {
+  removeUiValue(UI_STORAGE_KEYS.deletedNames)
 }
 
 /** Normaliza timestamp (segundos ou ms, number ou string) para ms. */
