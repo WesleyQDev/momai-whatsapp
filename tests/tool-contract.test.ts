@@ -210,6 +210,48 @@ describe('tool contract (item 10)', () => {
     }
   })
 
+  it('gives every panel command an allow or policy permission and keeps ask tools UI-only aliased', () => {
+    const srcRoot = path.join(process.cwd(), 'src')
+    const sources: string[] = []
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) walk(full)
+        else if (/\.(ts|tsx)$/.test(entry.name)) sources.push(fs.readFileSync(full, 'utf8'))
+      }
+    }
+    walk(srcRoot)
+    const used = new Set<string>()
+    for (const source of sources) {
+      for (const match of source.matchAll(/toolName:\s*'([A-Za-z0-9_]+)'/g)) {
+        used.add(match[1])
+      }
+    }
+    expect(used.size).toBeGreaterThan(10)
+    for (const name of used) {
+      const tool = toolByName(name)
+      expect(tool, `panel tool ${name}`).toBeTruthy()
+      expect(tool.permission, `panel tool ${name}`).toBeDefined()
+      expect(tool.permission, `panel tool ${name}`).not.toBe('ask')
+      if (tool.permission === 'allow' && name.startsWith('panel_')) {
+        expect(tool.uiOnly, `panel tool ${name}`).toBe(true)
+      }
+    }
+    for (const [alias, sourceName] of [
+      ['panel_send_reaction', 'send_reaction'],
+      ['panel_open_document', 'open_document'],
+      ['panel_set_presence_privacy', 'set_presence_privacy'],
+      ['panel_delete_history', 'delete_message']
+    ]) {
+      const aliasTool = toolByName(alias)
+      const sourceTool = toolByName(sourceName)
+      expect(aliasTool.permission, alias).toBe('allow')
+      expect(aliasTool.uiOnly, alias).toBe(true)
+      expect(aliasTool.parameters, alias).toEqual(sourceTool.parameters)
+      expect(sourceTool.permission, sourceName).toBe('ask')
+    }
+  })
+
   it('declares real permissions, storage locations and no dead host hooks', () => {
     expect(manifestData.permissions).toEqual(
       expect.arrayContaining(['network', 'filesystem:read', 'filesystem:write', 'process'])

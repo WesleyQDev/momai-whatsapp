@@ -393,7 +393,7 @@ function useOpenDocument() {
     setOpeningFile(file)
     try {
       const { data: res } = await api.post(COMMAND_PATH, {
-        toolName: 'open_document',
+        toolName: 'panel_open_document',
         args: { filename: file, documentName: name || file }
       })
       if (!res?.ok) setDocError(res?.error || t('panel.doc_open_failed'))
@@ -1116,7 +1116,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
       }
       try {
         const res = await fetchCommand({
-            toolName: 'send_reaction',
+            toolName: 'panel_send_reaction',
             args: {
               contact: chatJid,
               messageId: targetId,

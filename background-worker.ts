@@ -6740,6 +6740,7 @@ process.on('message', async (msg: any) => {
           }
           break
         }
+        case 'panel_send_reaction':
         case 'send_reaction': {
           const args = msg.payload.args || {}
           const contact = String(args.contact || args.jid || '').trim()
@@ -7630,6 +7631,7 @@ process.on('message', async (msg: any) => {
           }
           break
         }
+        case 'panel_delete_history':
         case 'delete_message': {
           const jid = msg.payload?.args?.jid
           if (!jid) {
@@ -8029,6 +8031,7 @@ process.on('message', async (msg: any) => {
           }
           break
         }
+        case 'panel_set_presence_privacy':
         case 'set_presence_privacy': {
           const args = msg.payload?.args || {}
           const features = ['online', 'lastSeen']
@@ -8081,6 +8084,7 @@ process.on('message', async (msg: any) => {
           result = { ok: true, policy: presencePolicy, whatsappPrivacy: waPrivacySettings }
           break
         }
+        case 'panel_open_document':
         case 'open_document': {
           const filename = msg.payload.args?.filename || msg.payload.args?.document
           const opened = await openDocumentWithDefaultApp(filename)

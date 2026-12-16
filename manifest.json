@@ -274,6 +274,22 @@
                 "toggle_monitoring": {
                     "label": "Alternar monitoramento",
                     "description": "Comando interno da UI: alterna o monitoramento de um contato."
+                },
+                "panel_send_reaction": {
+                    "label": "Enviar Reação",
+                    "description": "Envia ou remove uma reação com emoji em uma mensagem do WhatsApp."
+                },
+                "panel_open_document": {
+                    "label": "Abrir Documento",
+                    "description": "Abre um documento recebido no aplicativo padrão do computador (Word para .docx, Acrobat/navegador para .pdf)"
+                },
+                "panel_set_presence_privacy": {
+                    "label": "Alterar Privacidade de Presença",
+                    "description": "Altera as regras de visibilidade de presença. Modos: all (Todos), contacts (Meus contatos), except (Meus contatos exceto...), none (Ninguém). Aceita policy completa, feature+rule ou contact+feature+rule para exceções por contato."
+                },
+                "panel_delete_history": {
+                    "label": "Apagar Histórico",
+                    "description": "Deleta todas as mensagens de um contato ou grupo do histórico."
                 }
             },
             "widgets": {
@@ -581,6 +597,22 @@
                 "toggle_monitoring": {
                     "label": "Toggle monitoring",
                     "description": "Internal UI command: toggles monitoring for a contact."
+                },
+                "panel_send_reaction": {
+                    "label": "Send Reaction",
+                    "description": "Sends or removes an emoji reaction on a WhatsApp message."
+                },
+                "panel_open_document": {
+                    "label": "Open Document",
+                    "description": "Opens a received document in the computer's default app (Word for .docx, Acrobat/browser for .pdf)."
+                },
+                "panel_set_presence_privacy": {
+                    "label": "Set Presence Privacy",
+                    "description": "Changes presence visibility rules. Modes: all (Everyone), contacts (My Contacts), except (My Contacts except...), none (Nobody). Accepts a full policy, feature+rule, or contact+feature+rule for per-contact exceptions."
+                },
+                "panel_delete_history": {
+                    "label": "Delete Message History",
+                    "description": "Deletes all messages of a contact or group from the history."
                 }
             },
             "widgets": {
@@ -888,6 +920,22 @@
                 "toggle_monitoring": {
                     "label": "Alternar monitoreo",
                     "description": "Comando interno de la UI: alterna el monitoreo de un contacto."
+                },
+                "panel_send_reaction": {
+                    "label": "Enviar reacción",
+                    "description": "Envía o quita una reacción con emoji en un mensaje de WhatsApp."
+                },
+                "panel_open_document": {
+                    "label": "Abrir documento",
+                    "description": "Abre un documento recibido en la aplicación predeterminada del ordenador (Word para .docx, Acrobat/navegador para .pdf)."
+                },
+                "panel_set_presence_privacy": {
+                    "label": "Cambiar privacidad de presencia",
+                    "description": "Cambia las reglas de visibilidad de presencia. Modos: all (Todos), contacts (Mis contactos), except (Mis contactos excepto...), none (Nadie). Acepta la política completa, feature+rule o contact+feature+rule para excepciones por contacto."
+                },
+                "panel_delete_history": {
+                    "label": "Borrar historial",
+                    "description": "Borra todos los mensajes de un contacto o grupo del historial."
                 }
             },
             "widgets": {
@@ -1195,6 +1243,22 @@
                 "toggle_monitoring": {
                     "label": "Basculer la surveillance",
                     "description": "Commande interne de l'UI : active ou désactive la surveillance d'un contact."
+                },
+                "panel_send_reaction": {
+                    "label": "Envoyer une réaction",
+                    "description": "Envoie ou retire une réaction emoji sur un message WhatsApp."
+                },
+                "panel_open_document": {
+                    "label": "Ouvrir un document",
+                    "description": "Ouvre un document reçu dans l'application par défaut de l'ordinateur (Word pour .docx, Acrobat/navigateur pour .pdf)."
+                },
+                "panel_set_presence_privacy": {
+                    "label": "Modifier la confidentialité de présence",
+                    "description": "Modifie les règles de visibilité de présence. Modes : all (Tous), contacts (Mes contacts), except (Mes contacts sauf...), none (Personne). Accepte une politique complète, feature+rule ou contact+feature+rule pour les exceptions par contact."
+                },
+                "panel_delete_history": {
+                    "label": "Effacer l'historique",
+                    "description": "Efface tous les messages d'un contact ou groupe de l'historique."
                 }
             },
             "widgets": {
@@ -1502,6 +1566,22 @@
                 "toggle_monitoring": {
                     "label": "Überwachung umschalten",
                     "description": "Interner UI-Befehl: schaltet die Überwachung eines Kontakts um."
+                },
+                "panel_send_reaction": {
+                    "label": "Reaktion senden",
+                    "description": "Sendet oder entfernt eine Emoji-Reaktion auf eine WhatsApp-Nachricht."
+                },
+                "panel_open_document": {
+                    "label": "Dokument öffnen",
+                    "description": "Öffnet ein erhaltenes Dokument in der Standard-App des Computers (Word für .docx, Acrobat/Browser für .pdf)."
+                },
+                "panel_set_presence_privacy": {
+                    "label": "Präsenz-Datenschutz ändern",
+                    "description": "Ändert die Sichtbarkeitsregeln für Präsenz. Modi: all (Alle), contacts (Meine Kontakte), except (Meine Kontakte außer...), none (Niemand). Akzeptiert eine vollständige Richtlinie, feature+rule oder contact+feature+rule für Ausnahmen pro Kontakt."
+                },
+                "panel_delete_history": {
+                    "label": "Nachrichtenverlauf löschen",
+                    "description": "Löscht alle Nachrichten eines Kontakts oder einer Gruppe aus dem Verlauf."
                 }
             },
             "widgets": {
@@ -1809,6 +1889,22 @@
                 "toggle_monitoring": {
                     "label": "Attiva/disattiva monitoraggio",
                     "description": "Comando interno UI: attiva o disattiva il monitoraggio di un contatto."
+                },
+                "panel_send_reaction": {
+                    "label": "Invia reazione",
+                    "description": "Invia o rimuove una reazione emoji su un messaggio WhatsApp."
+                },
+                "panel_open_document": {
+                    "label": "Apri documento",
+                    "description": "Apre un documento ricevuto nell'app predefinita del computer (Word per .docx, Acrobat/browser per .pdf)."
+                },
+                "panel_set_presence_privacy": {
+                    "label": "Modifica privacy della presenza",
+                    "description": "Modifica le regole di visibilità della presenza. Modalità: all (Tutti), contacts (I miei contatti), except (I miei contatti eccetto...), none (Nessuno). Accetta una policy completa, feature+rule o contact+feature+rule per le eccezioni per contatto."
+                },
+                "panel_delete_history": {
+                    "label": "Cancella cronologia",
+                    "description": "Cancella tutti i messaggi di un contatto o gruppo dalla cronologia."
                 }
             },
             "widgets": {
@@ -2299,7 +2395,8 @@
             "parameters": {
                 "type": "object",
                 "properties": {}
-            }
+            },
+            "permission": "allow"
         },
         {
             "name": "set_default_contact",
@@ -2315,7 +2412,8 @@
                         "description": "Nome ou número do contato padrão"
                     }
                 }
-            }
+            },
+            "permission": "ask"
         },
         {
             "name": "get_default_contact",
@@ -2323,7 +2421,8 @@
             "parameters": {
                 "type": "object",
                 "properties": {}
-            }
+            },
+            "permission": "allow"
         },
         {
             "name": "list_contacts",
@@ -2331,7 +2430,8 @@
             "parameters": {
                 "type": "object",
                 "properties": {}
-            }
+            },
+            "permission": "allow"
         },
         {
             "name": "get_conversation",
@@ -2355,7 +2455,8 @@
                         "description": "Alias de jid aceito pelo handler (JID do contato ou grupo)"
                     }
                 }
-            }
+            },
+            "permission": "allow"
         },
         {
             "name": "mark_conversation_read",
@@ -2375,7 +2476,8 @@
                         "description": "Alias de jid aceito pelo handler (JID do contato ou grupo)"
                     }
                 }
-            }
+            },
+            "permission": "allow"
         },
         {
             "name": "get_unread",
@@ -2383,7 +2485,8 @@
             "parameters": {
                 "type": "object",
                 "properties": {}
-            }
+            },
+            "permission": "allow"
         },
         {
             "name": "add_contact",
@@ -2399,7 +2502,8 @@
                         "description": "Número do contato ou ID do grupo"
                     }
                 }
-            }
+            },
+            "permission": "ask"
         },
         {
             "name": "remove_contact",
@@ -2437,7 +2541,8 @@
                         "description": "Nome personalizado"
                     }
                 }
-            }
+            },
+            "permission": "allow"
         },
         {
             "name": "sync_contacts",
@@ -2445,7 +2550,8 @@
             "parameters": {
                 "type": "object",
                 "properties": {}
-            }
+            },
+            "permission": "allow"
         },
         {
             "name": "get_avatars",
@@ -2468,7 +2574,8 @@
                         "description": "Forca buscar a foto no telefone em vez de usar o cache"
                     }
                 }
-            }
+            },
+            "permission": "allow"
         },
         {
             "name": "get_presence",
@@ -2496,7 +2603,8 @@
                         "description": "Alias legado de jids para um único contato aceito pelo handler"
                     }
                 }
-            }
+            },
+            "permission": "allow"
         },
         {
             "name": "get_group_presence",
@@ -2517,7 +2625,8 @@
                         "description": "Alias legado de jid aceito pelo handler"
                     }
                 }
-            }
+            },
+            "permission": "allow"
         },
         {
             "name": "get_presence_privacy",
@@ -2526,7 +2635,8 @@
             "parameters": {
                 "type": "object",
                 "properties": {}
-            }
+            },
+            "permission": "allow"
         },
         {
             "name": "set_presence_privacy",
@@ -2618,7 +2728,8 @@
             "parameters": {
                 "type": "object",
                 "properties": {}
-            }
+            },
+            "permission": "allow"
         },
         {
             "name": "get_history",
@@ -2626,7 +2737,8 @@
             "parameters": {
                 "type": "object",
                 "properties": {}
-            }
+            },
+            "permission": "allow"
         },
         {
             "name": "get_wa_contacts",
@@ -2647,7 +2759,8 @@
                         "description": "Itens por pagina (opcional)"
                     }
                 }
-            }
+            },
+            "permission": "allow"
         },
         {
             "name": "get_wa_groups",
@@ -2668,7 +2781,8 @@
                         "description": "Itens por página (opcional)"
                     }
                 }
-            }
+            },
+            "permission": "allow"
         },
         {
             "name": "get_group_participants",
@@ -2688,7 +2802,8 @@
                         "description": "Alias de groupJid aceito pelo handler (JID do grupo)"
                     }
                 }
-            }
+            },
+            "permission": "allow"
         },
         {
             "name": "delete_message",
@@ -3119,6 +3234,152 @@
             },
             "permission": "allow",
             "uiOnly": true
+        },
+        {
+            "name": "panel_send_reaction",
+            "description": "Internal UI command: sends or removes an emoji reaction from the chat panel.",
+            "permission": "allow",
+            "uiOnly": true,
+            "parameters": {
+                "type": "object",
+                "required": [
+                    "contact",
+                    "messageId"
+                ],
+                "properties": {
+                    "contact": {
+                        "type": "string",
+                        "description": "JID do contato ou grupo"
+                    },
+                    "messageId": {
+                        "type": "string",
+                        "description": "ID da mensagem"
+                    },
+                    "emoji": {
+                        "type": "string",
+                        "description": "Emoji da reação"
+                    },
+                    "fromMe": {
+                        "type": "boolean",
+                        "description": "Indica se a mensagem alvo foi enviada pela própria conta"
+                    },
+                    "participant": {
+                        "type": "string",
+                        "description": "JID do participante autor da mensagem em grupos"
+                    },
+                    "jid": {
+                        "type": "string",
+                        "description": "Alias legado de contact aceito pelo handler"
+                    },
+                    "id": {
+                        "type": "string",
+                        "description": "Alias legado de messageId aceito pelo handler"
+                    }
+                }
+            }
+        },
+        {
+            "name": "panel_open_document",
+            "description": "Internal UI command: opens a received document from the chat panel.",
+            "permission": "allow",
+            "uiOnly": true,
+            "parameters": {
+                "type": "object",
+                "required": [
+                    "filename"
+                ],
+                "properties": {
+                    "filename": {
+                        "type": "string",
+                        "description": "Nome do arquivo salvo (campo document do evento)"
+                    },
+                    "documentName": {
+                        "type": "string",
+                        "description": "Nome original para exibição (campo documentName do evento)"
+                    },
+                    "document": {
+                        "type": "string",
+                        "description": "Alias de filename aceito pelo handler (nome do arquivo salvo)"
+                    }
+                }
+            }
+        },
+        {
+            "name": "panel_set_presence_privacy",
+            "description": "Internal UI command: changes presence privacy rules from the WhatsApp page.",
+            "permission": "allow",
+            "uiOnly": true,
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "feature": {
+                        "type": "string",
+                        "enum": [
+                            "online",
+                            "lastSeen"
+                        ],
+                        "description": "Campo de presença a alterar"
+                    },
+                    "rule": {
+                        "type": "object",
+                        "description": "Regra no formato { mode, exceptions }. Use null junto de contact para remover a exceção daquele contato.",
+                        "properties": {
+                            "mode": {
+                                "type": "string",
+                                "enum": [
+                                    "all",
+                                    "contacts",
+                                    "except",
+                                    "none"
+                                ]
+                            },
+                            "exceptions": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                },
+                                "description": "JIDs ou números excluídos quando mode = except"
+                            }
+                        },
+                        "required": [
+                            "mode"
+                        ]
+                    },
+                    "contact": {
+                        "type": "string",
+                        "description": "Contato (JID ou número) para uma exceção individual",
+                        "x-options-source": {
+                            "tool": "list_contacts"
+                        }
+                    },
+                    "policy": {
+                        "type": "object",
+                        "description": "Policy completa: { online, lastSeen, perContact }"
+                    },
+                    "reset": {
+                        "type": "boolean",
+                        "description": "Volta a espelhar as categorias de privacidade do WhatsApp da conta"
+                    }
+                }
+            }
+        },
+        {
+            "name": "panel_delete_history",
+            "description": "Internal UI command: deletes a conversation history from the WhatsApp page.",
+            "permission": "allow",
+            "uiOnly": true,
+            "parameters": {
+                "type": "object",
+                "required": [
+                    "jid"
+                ],
+                "properties": {
+                    "jid": {
+                        "type": "string",
+                        "description": "JID do contato ou grupo (@s.whatsapp.net ou @g.us)"
+                    }
+                }
+            }
         }
     ],
     "storage": {

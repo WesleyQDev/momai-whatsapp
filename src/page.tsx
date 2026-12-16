@@ -884,7 +884,7 @@ export default function WhatsAppView() {
       const isConvoGroup = convoJid.endsWith('@g.us')
       try {
         await api.post(COMMAND_PATH, {
-          toolName: 'delete_message',
+          toolName: 'panel_delete_history',
           args: { jid: convoJid }
         })
         setHistory((prev) => {
@@ -1229,7 +1229,7 @@ export default function WhatsAppView() {
           .map((item) => item.trim())
           .filter(Boolean)
         const { data } = await api.post(COMMAND_PATH, {
-          toolName: 'set_presence_privacy',
+          toolName: 'panel_set_presence_privacy',
           args: {
             feature,
             rule: { mode, exceptions: mode === 'except' ? exceptions : [] }

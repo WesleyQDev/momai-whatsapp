@@ -418,7 +418,7 @@ describe('UI-13: reação com rollback e filtro de eventos de status/reação', 
     vi.stubGlobal(
       'fetch',
       createFetchMock({
-        send_reaction: () => jsonResponse({ ok: false, error: 'rejeitada' })
+        panel_send_reaction: () => jsonResponse({ ok: false, error: 'rejeitada' })
       })
     )
     await renderCard({
