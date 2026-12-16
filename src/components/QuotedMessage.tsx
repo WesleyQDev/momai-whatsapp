@@ -89,12 +89,13 @@ export function QuotedMessage({
       : null
 
   return (
-    <div
+    <button
+      type="button"
       onClick={(e) => {
         e.stopPropagation()
         onOpenQuote?.(quoted.timestamp)
       }}
-      className={`rounded-md px-2.5 py-1.5 mb-1.5 text-xs flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+      className={`w-full text-left rounded-md px-2.5 py-1.5 mb-1.5 text-xs flex items-center justify-between gap-2 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${
         isOutgoing ? 'bg-black/25 text-text' : 'bg-black/10 text-text'
       }`}
       style={{
@@ -118,6 +119,6 @@ export function QuotedMessage({
           className="w-8 h-8 object-cover rounded shrink-0 border border-border/40"
         />
       )}
-    </div>
+    </button>
   )
 }

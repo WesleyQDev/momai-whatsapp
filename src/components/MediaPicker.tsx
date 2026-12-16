@@ -145,8 +145,6 @@ export default function MediaPicker({
   const [loadingGifs, setLoadingGifs] = useState(false)
 
   const containerRef = useRef<HTMLDivElement | null>(null)
-  const categoryRefs = useRef<Record<string, HTMLDivElement | null>>({})
-  const scrollAreaRef = useRef<HTMLDivElement | null>(null)
 
   // Carregar dados locais (recentes e favoritos)
   useEffect(() => {
@@ -268,14 +266,11 @@ export default function MediaPicker({
     return stickers
   }, [stickers, stickerFilter, recentStickers, favoriteStickers])
 
-  // Scroll suave até a categoria clicada
+  // Only the active category is mounted (UI-16): switching categories swaps
+  // the rendered grid instead of scrolling a full-catalog DOM tree.
   const scrollToCategory = (catId: string) => {
     setActiveEmojiCategory(catId)
     setEmojiSearch('')
-    const target = categoryRefs.current[catId]
-    if (target && scrollAreaRef.current) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    }
   }
 
   return (
@@ -306,6 +301,8 @@ export default function MediaPicker({
                   activeEmojiCategory === 'recent' ? 'text-accent border-b-2 border-accent' : 'text-text-muted'
                 }`}
                 title={t('media.recents')}
+                aria-label={t('media.recents')}
+                aria-current={activeEmojiCategory === 'recent' ? 'true' : undefined}
               >
                 <ClockIcon className="w-4 h-4" />
               </button>
@@ -319,6 +316,8 @@ export default function MediaPicker({
                   activeEmojiCategory === cat.id ? 'text-accent border-b-2 border-accent' : 'text-text-muted hover:text-text'
                 }`}
                 title={cat.name}
+                aria-label={cat.name}
+                aria-current={activeEmojiCategory === cat.id ? 'true' : undefined}
               >
                 {renderCategoryIcon(cat.id, cat.icon)}
               </button>
@@ -335,7 +334,7 @@ export default function MediaPicker({
 
           {/* Emoji Search Box */}
           <div className="px-3 pb-2 pt-1">
-            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-input border border-border/50 text-xs">
+            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-input border border-border/50 focus-within:border-accent/60 text-xs">
               <MagnifyingGlassIcon className="w-3.5 h-3.5 text-text-muted shrink-0" />
               <input
                 type="text"
@@ -362,7 +361,7 @@ export default function MediaPicker({
       {activeTab === 'gif' && (
         <div className="flex flex-col border-b border-border/40 bg-input/40 p-2 gap-1.5 shrink-0">
           <div className="flex items-center gap-2">
-            <div className="flex-1 flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-input border border-border/50 text-xs">
+            <div className="flex-1 flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-input border border-border/50 focus-within:border-accent/60 text-xs">
               <MagnifyingGlassIcon className="w-3.5 h-3.5 text-text-muted shrink-0" />
               <input
                 type="text"
@@ -479,7 +478,6 @@ export default function MediaPicker({
 
       {/* Main Content Area */}
       <div
-        ref={scrollAreaRef}
         style={{
           width: '100%',
           overflowY: 'auto',
@@ -509,6 +507,8 @@ export default function MediaPicker({
                         onClick={() => handleEmojiClick(item.emoji)}
                         className="w-8 h-8 flex items-center justify-center text-xl rounded-lg hover:bg-input transition-transform hover:scale-125 cursor-pointer"
                         title={item.name}
+                        aria-label={item.name}
+                        style={{ contentVisibility: 'auto' } as React.CSSProperties}
                       >
                         {isFlagEmoji(item.emoji) ? (
                           <img
@@ -527,8 +527,8 @@ export default function MediaPicker({
               </div>
             ) : (
               <>
-                {recentEmojis.length > 0 && (
-                  <div ref={(el) => { categoryRefs.current['recent'] = el }}>
+                {recentEmojis.length > 0 && activeEmojiCategory === 'recent' && (
+                  <div>
                     <p className="text-[11px] font-semibold text-text-muted mb-1.5 flex items-center gap-1">
                       <ClockIcon className="w-3 h-3 text-text-muted" />
                       Recentes
@@ -557,11 +557,8 @@ export default function MediaPicker({
                   </div>
                 )}
 
-                {EMOJI_CATEGORIES.map((cat) => (
-                  <div
-                    key={cat.id}
-                    ref={(el) => { categoryRefs.current[cat.id] = el }}
-                  >
+                {EMOJI_CATEGORIES.filter((cat) => cat.id === activeEmojiCategory).map((cat) => (
+                  <div key={cat.id}>
                     <p className="text-[11px] font-semibold text-text-muted mb-1.5">
                       {cat.name}
                     </p>
@@ -573,6 +570,7 @@ export default function MediaPicker({
                           onClick={() => handleEmojiClick(item.emoji)}
                           className="w-8 h-8 flex items-center justify-center text-xl rounded-lg hover:bg-input transition-transform hover:scale-125 cursor-pointer"
                           title={item.name}
+                          aria-label={item.name}
                         >
                           {isFlagEmoji(item.emoji) ? (
                             <img
@@ -702,27 +700,35 @@ export default function MediaPicker({
                   return (
                     <div
                       key={filename}
-                      className="group relative flex items-center justify-center p-1 rounded-xl bg-input/40 border border-border/40 hover:border-accent/80 hover:bg-input transition-all cursor-pointer aspect-square"
-                      onClick={() => handleStickerClick(filename)}
-                      title={t('media.send_sticker')}
+                      className="group relative flex items-center justify-center p-1 rounded-xl bg-input/40 border border-border/40 hover:border-accent/80 hover:bg-input transition-all aspect-square"
+                      style={{ contentVisibility: 'auto' } as React.CSSProperties}
                     >
-                      <img
-                        src={getStickerUrl(filename)}
-                        alt="Sticker"
-                        className="w-10 h-10 object-contain drop-shadow-sm pointer-events-none group-hover:scale-110 transition-transform"
-                        loading="lazy"
-                        onError={(e) => {
-                          (e.target as HTMLElement).style.display = 'none'
-                        }}
-                      />
+                      <button
+                        type="button"
+                        onClick={() => handleStickerClick(filename)}
+                        title={t('media.send_sticker')}
+                        aria-label={t('media.send_sticker')}
+                        className="flex items-center justify-center w-full h-full cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+                      >
+                        <img
+                          src={getStickerUrl(filename)}
+                          alt="Sticker"
+                          className="w-10 h-10 object-contain drop-shadow-sm pointer-events-none group-hover:scale-110 transition-transform"
+                          loading="lazy"
+                          onError={(e) => {
+                            (e.target as HTMLElement).style.display = 'none'
+                          }}
+                        />
+                      </button>
                       {/* Botão de favoritar */}
                       <button
                         type="button"
+                        aria-pressed={isFav}
                         onClick={(e) => toggleFavoriteSticker(filename, e)}
-                        className={`absolute top-0.5 right-0.5 p-0.5 rounded-full transition-opacity cursor-pointer ${
+                        className={`absolute top-0.5 right-0.5 p-0.5 rounded-full transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${
                           isFav
                             ? 'opacity-100 text-accent'
-                            : 'opacity-0 group-hover:opacity-100 text-text-muted hover:text-accent'
+                            : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-text-muted hover:text-accent'
                         }`}
                         title={isFav ? t('media.remove_fav') : t('media.add_fav')}
                       >

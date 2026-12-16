@@ -5,7 +5,20 @@ import {
   XMarkIcon,
   ClockIcon
 } from '@heroicons/react/24/outline'
+import sdk from 'momai:sdk'
 import { EMOJI_CATEGORIES, isFlagEmoji, getEmojiTwemojiUrl } from '../data/emojis'
+
+/**
+ * Portal target for the picker: the host overlay root when available so the
+ * popup follows host transforms/scaling, falling back to `document.body`.
+ */
+function resolveOverlayRoot(): HTMLElement {
+  try {
+    const root = (sdk as any)?.ui?.overlayRoot?.()
+    if (root instanceof Element) return root as HTMLElement
+  } catch {}
+  return document.body
+}
 
 export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏']
 
@@ -102,8 +115,7 @@ export default function ReactionPicker({
   onClose
 }: ReactionPickerProps): React.ReactElement | null {
   const containerRef = useRef<HTMLDivElement>(null)
-  const scrollAreaRef = useRef<HTMLDivElement>(null)
-  const categoryRefs = useRef<Record<string, HTMLDivElement | null>>({})
+  const portalRoot = useMemo(() => resolveOverlayRoot(), [])
 
   const [showExtended, setShowExtended] = useState(false)
   const [search, setSearch] = useState('')
@@ -116,6 +128,18 @@ export default function ReactionPicker({
       const saved = localStorage.getItem(RECENT_REACTIONS_KEY)
       if (saved) setRecentEmojis(JSON.parse(saved))
     } catch {}
+  }, [])
+
+  // Dialog focus management: focus the picker on open and restore focus to
+  // the invoking control on close.
+  useEffect(() => {
+    const previouslyFocused = document.activeElement
+    containerRef.current?.focus({ preventScroll: true })
+    return () => {
+      if (previouslyFocused instanceof HTMLElement && document.contains(previouslyFocused)) {
+        previouslyFocused.focus({ preventScroll: true })
+      }
+    }
   }, [])
 
   const handleSelect = (emoji: string) => {
@@ -204,18 +228,20 @@ export default function ReactionPicker({
     return results
   }, [search])
 
+  // Only the active category is mounted (UI-16): switching categories swaps
+  // the rendered grid instead of scrolling a full-catalog DOM tree.
   const scrollToCategory = (catId: string) => {
     setActiveCategory(catId)
     setSearch('')
-    const target = categoryRefs.current[catId]
-    if (target && scrollAreaRef.current) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    }
   }
 
   const content = (
     <div
       ref={containerRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="false"
+      aria-label="Reações"
       className={`fixed z-[9999] select-none flex flex-col bg-card/95 backdrop-blur-md border border-border/80 shadow-2xl animate-in fade-in zoom-in-95 duration-100 ${
         showExtended ? 'w-[340px] h-[380px] rounded-2xl p-2.5 overflow-hidden' : 'p-1.5 rounded-full'
       }`}
@@ -251,6 +277,7 @@ export default function ReactionPicker({
         <button
           type="button"
           onClick={() => setShowExtended((prev) => !prev)}
+          aria-expanded={showExtended}
           className={`w-7 h-7 rounded-full flex items-center justify-center text-text-muted hover:text-text hover:bg-card-hover transition-colors cursor-pointer ml-1 ${
             showExtended ? 'bg-card-hover text-accent' : ''
           }`}
@@ -280,7 +307,7 @@ export default function ReactionPicker({
       {showExtended && (
         <div className="flex flex-col flex-1 min-h-0 pt-2 border-t border-border/40 mt-2">
           {/* Campo de Busca */}
-          <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-input border border-border/50 text-xs shrink-0 mb-1.5">
+          <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-input border border-border/50 focus-within:border-accent/60 text-xs shrink-0 mb-1.5">
             <MagnifyingGlassIcon className="w-3.5 h-3.5 text-text-muted shrink-0" />
             <input
               type="text"
@@ -312,6 +339,8 @@ export default function ReactionPicker({
                     activeCategory === 'recent' ? 'text-accent border-b-2 border-accent' : 'text-text-muted'
                   }`}
                   title="Recentes"
+                  aria-label="Recentes"
+                  aria-current={activeCategory === 'recent' ? 'true' : undefined}
                 >
                   <ClockIcon className="w-3.5 h-3.5" />
                 </button>
@@ -325,6 +354,8 @@ export default function ReactionPicker({
                     activeCategory === cat.id ? 'text-accent border-b-2 border-accent' : 'text-text-muted hover:text-text'
                   }`}
                   title={cat.name}
+                  aria-label={cat.name}
+                  aria-current={activeCategory === cat.id ? 'true' : undefined}
                 >
                   {renderCategoryIcon(cat.id)}
                 </button>
@@ -333,10 +364,7 @@ export default function ReactionPicker({
           )}
 
           {/* Grid de Emojis */}
-          <div
-            ref={scrollAreaRef}
-            className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar pr-0.5 space-y-2.5"
-          >
+          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar pr-0.5 space-y-2.5">
             {filteredEmojis ? (
               <div>
                 <p className="text-[10px] font-semibold text-text-muted mb-1 px-1">
@@ -355,6 +383,8 @@ export default function ReactionPicker({
                         onClick={() => handleSelect(item.emoji)}
                         className="w-8 h-8 flex items-center justify-center text-lg rounded-lg hover:bg-input transition-transform hover:scale-125 cursor-pointer"
                         title={item.name}
+                        aria-label={item.name}
+                        style={{ contentVisibility: 'auto' } as React.CSSProperties}
                       >
                         {isFlagEmoji(item.emoji) ? (
                           <img
@@ -373,8 +403,8 @@ export default function ReactionPicker({
               </div>
             ) : (
               <>
-                {recentEmojis.length > 0 && (
-                  <div ref={(el) => { categoryRefs.current['recent'] = el }}>
+                {recentEmojis.length > 0 && activeCategory === 'recent' && (
+                  <div>
                     <p className="text-[10px] font-semibold text-text-muted mb-1 px-1 flex items-center gap-1">
                       <ClockIcon className="w-3 h-3 text-text-muted" />
                       Recentes
@@ -403,11 +433,8 @@ export default function ReactionPicker({
                   </div>
                 )}
 
-                {EMOJI_CATEGORIES.map((cat) => (
-                  <div
-                    key={cat.id}
-                    ref={(el) => { categoryRefs.current[cat.id] = el }}
-                  >
+                {EMOJI_CATEGORIES.filter((cat) => cat.id === activeCategory).map((cat) => (
+                  <div key={cat.id}>
                     <p className="text-[10px] font-semibold text-text-muted mb-1 px-1">
                       {cat.name}
                     </p>
@@ -419,6 +446,7 @@ export default function ReactionPicker({
                           onClick={() => handleSelect(item.emoji)}
                           className="w-8 h-8 flex items-center justify-center text-lg rounded-lg hover:bg-input transition-transform hover:scale-125 cursor-pointer"
                           title={item.name}
+                          aria-label={item.name}
                         >
                           {isFlagEmoji(item.emoji) ? (
                             <img
@@ -443,5 +471,5 @@ export default function ReactionPicker({
     </div>
   )
 
-  return createPortal(content, document.body)
+  return createPortal(content, portalRoot)
 }
