@@ -76,13 +76,13 @@ index b1e25574c290b747175db0fcc36977098cdfd4af..2f58e80d4f0a0b042e4cfc0bf4ebee04
                  }
                  binaryNodeContent.push({
                      tag: 'enc',
-@@ -364,4 +364,5 @@
+@@ -364,4 +405,5 @@
                  const { user: meUser } = (0, WABinary_1.jidDecode)(meId);
 +                const meLidUser = authState.creds?.me?.lid?.split(':')[0];
                  if (!participant) {
                      devices.push({ user });
                      if (user !== meUser) {
-@@ -378,8 +379,8 @@
+@@ -378,8 +420,8 @@
                  const allJids = [];
                  const meJids = [];
                  const otherJids = [];
