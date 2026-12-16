@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../services/api'
 import { useExtensionEvents } from './useExtensionEvents'
 
@@ -53,25 +53,45 @@ export function usePresence(jids: string[]): UsePresenceResult {
     return unique.sort().join(',')
   }, [jids])
 
+  const jidsKeyRef = useRef(jidsKey)
+  jidsKeyRef.current = jidsKey
+  const requestSeqRef = useRef(0)
+  useEffect(() => {
+    return () => {
+      requestSeqRef.current += 1
+    }
+  }, [])
+
   const refresh = useCallback(async () => {
-    const list = jidsKey ? jidsKey.split(',') : []
-    if (list.length === 0) return
+    const key = jidsKey
+    const list = key ? key.split(',') : []
+    if (list.length === 0) {
+      setPresences({})
+      return
+    }
+    const seq = ++requestSeqRef.current
     try {
       const { data } = await api.post('/extensions/whatsapp/command', {
         toolName: 'get_presence',
         args: { jids: list }
       })
+      if (jidsKeyRef.current !== key || seq !== requestSeqRef.current) return
       const received = data?.presences
       if (!received || typeof received !== 'object') return
-      setPresences((prev) => {
-        const next = { ...prev }
+      setPresences(() => {
+        const next: Record<string, PresenceInfo> = {}
         for (const jid of list) {
           if (received[jid]) next[jid] = received[jid]
-          else delete next[jid]
         }
         return next
       })
     } catch { }
+  }, [jidsKey])
+
+  // Ao trocar o alvo, descarta o recorte anterior e invalida respostas em voo.
+  useEffect(() => {
+    requestSeqRef.current += 1
+    setPresences({})
   }, [jidsKey])
 
   useEffect(() => {
@@ -125,14 +145,15 @@ export function usePresence(jids: string[]): UsePresenceResult {
         if (!eventJid) return
         const eventDigits = eventJid.replace(/\D/g, '')
         setPresences((prev) => {
-          const next = { ...prev }
-          const targetKeys = new Set<string>([eventJid])
+          const targetKeys = new Set<string>()
           const list = jidsKey ? jidsKey.split(',') : []
           for (const k of list) {
             if (k === eventJid || (eventDigits && k.replace(/\D/g, '') === eventDigits)) {
               targetKeys.add(k)
             }
           }
+          if (targetKeys.size === 0) return prev
+          const next = { ...prev }
           for (const key of targetKeys) {
             const current: PresenceInfo = { ...next[key] }
             if (typeof event.data.online === 'boolean') current.online = event.data.online
@@ -164,17 +185,29 @@ export function useGroupPresence(groupJid: string | null): UseGroupPresenceResul
 
   const jid = typeof groupJid === 'string' && groupJid.endsWith('@g.us') ? groupJid : ''
 
+  const jidRef = useRef(jid)
+  jidRef.current = jid
+  const requestSeqRef = useRef(0)
+  useEffect(() => {
+    return () => {
+      requestSeqRef.current += 1
+    }
+  }, [])
+
   const refresh = useCallback(async () => {
-    if (!jid) {
+    const targetJid = jid
+    if (!targetJid) {
       setGroup(null)
       setParticipants({})
       return
     }
+    const seq = ++requestSeqRef.current
     try {
       const { data } = await api.post('/extensions/whatsapp/command', {
         toolName: 'get_group_presence',
-        args: { jid }
+        args: { jid: targetJid }
       })
+      if (jidRef.current !== targetJid || seq !== requestSeqRef.current) return
       if (!data?.ok) return
       setGroup({
         total: Number(data.total) || 0,
@@ -182,6 +215,13 @@ export function useGroupPresence(groupJid: string | null): UseGroupPresenceResul
       })
       setParticipants(data.participants && typeof data.participants === 'object' ? data.participants : {})
     } catch { }
+  }, [jid])
+
+  // Troca de grupo (ou volta para vazio) limpa o header e invalida respostas antigas.
+  useEffect(() => {
+    requestSeqRef.current += 1
+    setGroup(null)
+    setParticipants({})
   }, [jid])
 
   useEffect(() => {
