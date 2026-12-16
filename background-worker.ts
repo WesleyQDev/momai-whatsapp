@@ -5,10 +5,6 @@ const MAX_HISTORY = 300
 const MAX_PERSISTED_CONVERSATIONS = 10
 const CHAT_HISTORY_KEY = 'chat_history'
 const UNREAD_BADGE_KEY = 'whatsapp_unread_badges'
-// Public example API key published in Giphy's own repo. It is NOT a secret and
-// can be rate-limited/blocked at any time; the host can override it with
-// MOMAI_GIPHY_API_KEY (a free Giphy beta key) without shipping a new release.
-const GIPHY_EXAMPLE_KEY = 'sXpGFDGZs0Dv1mmNFvYaGUvYwKX0PWIh'
 const unreadBadgeJids = new Set()
 let _unreadBadgesLoaded = false
 // Presence (online / visto por último) + privacy policy.
@@ -80,10 +76,24 @@ const {
 const {
   withTimeout,
   friendlySendError,
+  classifySendError,
+  isSafeRetrySendError,
   buildConnectionQrCardResult: _buildConnectionQrCardResult,
   buildMessageContent,
   sanitizeMediaFilename,
+  mediaDedupeBaseName: _mediaDedupeBaseName,
+  detectImageExtension: _detectImageExtension,
+  detectVideoExtension: _detectVideoExtension,
+  detectAudioExtension: _detectAudioExtension,
+  resolveSafeDocumentExtension: _resolveSafeDocumentExtension,
+  hasDangerousFileSignature: _hasDangerousFileSignature,
+  getDeclaredMediaLength: _getDeclaredMediaLength,
+  collectStreamWithLimit: _collectStreamWithLimit,
   resolveJidForSending: _resolveJidForSendingPure,
+  resolveRecipientForSending: _resolveRecipientForSendingPure,
+  findExactGroupCandidates: _findExactGroupCandidates,
+  normalizeRateLimitKey: _normalizeRateLimitKey,
+  isAllowedSendJid: _isAllowedSendJid,
   shouldCheckWhatsAppExistence: _shouldCheckWhatsAppExistence,
   forEachYield: _forEachYield,
   isBenignBaileysLog: _isBenignBaileysLog,
@@ -137,10 +147,18 @@ const {
   MAX_VIDEO_BYTES,
   MAX_ATTACHMENTS_PER_SEND,
   MAX_MESSAGE_CHARS,
+  MAX_TTS_TEXT_CHARS,
+  MAX_TTS_JSON_BYTES,
+  MAX_GIF_JSON_BYTES,
   SEND_RATE_WINDOW_MS,
   SEND_RATE_MAX_PER_WINDOW,
   pruneMediaDirectories: _pruneMediaDirectories,
   sanitizeRemoteMediaUrl: _sanitizeRemoteMediaUrl,
+  normalizeAllowedApiBaseUrl: _normalizeAllowedApiBaseUrl,
+  fetchWithTimeout: _fetchWithTimeout,
+  readResponseBufferWithLimit: _readResponseBufferWithLimit,
+  readResponseJsonWithLimit: _readResponseJsonWithLimit,
+  downloadRemoteMediaBuffer: _downloadRemoteMediaBuffer,
   evaluateMediaPathPolicy: _evaluateMediaPathPolicy,
   buildSendSuccessResult,
   normalizeJidUser,
@@ -4526,44 +4544,81 @@ async function handleIncomingCalls(calls) {
   }
 }
 
+/**
+ * Downloads an incoming media message with a declared-size pre-check, a real
+ * AbortController timeout and a streaming byte ceiling. Returns null when the
+ * sender declares or streams more bytes than `maxBytes` (no full buffer is
+ * ever accumulated past the limit).
+ */
+async function downloadIncomingMediaBuffer(msgToDownload, mediaMessage, opts: { maxBytes: number; timeoutMs: number; label: string }) {
+  const { maxBytes, timeoutMs, label } = opts
+  const declaredLength = _getDeclaredMediaLength(mediaMessage)
+  if (declaredLength > maxBytes) {
+    momai.log(
+      `${label} declarado grande demais (${declaredLength} bytes > ${maxBytes}); download ignorado`
+    )
+    return null
+  }
+  const baileys = require('@whiskeysockets/baileys')
+  const downloadMediaMessage = baileys.downloadMediaMessage || baileys.default?.downloadMediaMessage
+  if (!downloadMediaMessage) {
+    momai.log(`${label} downloadMediaMessage helper not found in Baileys`)
+    return null
+  }
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+  try {
+    const stream = await downloadMediaMessage(
+      msgToDownload,
+      'stream',
+      { options: { signal: controller.signal } },
+      { rekey: false }
+    )
+    return await _collectStreamWithLimit(stream, maxBytes, label)
+  } catch (err: any) {
+    if (err?.code === 'MEDIA_TOO_LARGE') {
+      momai.log(`${label} stream excedeu o limite de ${maxBytes} bytes; download abortado`)
+      return null
+    }
+    if (timedOut || err?.name === 'AbortError' || err?.code === 'ABORT_ERR') {
+      throw new Error(`${label} download timeout`)
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function saveIncomingAudio(msg) {
   try {
     const audioMessage = msg.message?.audioMessage
     if (!audioMessage) return null
 
-    const baileys = require('@whiskeysockets/baileys')
-    const downloadMediaMessage = baileys.downloadMediaMessage || baileys.default?.downloadMediaMessage
-    if (!downloadMediaMessage) {
-      momai.log(`[whatsapp-audio] downloadMediaMessage helper not found in Baileys`)
-      return null
+    const fsSync = require('fs')
+    const audioDir = path.join(momai.storage.storageDir, 'audio')
+    if (!fsSync.existsSync(audioDir)) {
+      fsSync.mkdirSync(audioDir, { recursive: true })
+    }
+    const baseName = _mediaDedupeBaseName(msg) || sanitizeMediaFilename(msg.key?.id, String(Date.now()))
+    for (const ext of ['.ogg', '.mp3', '.wav', '.m4a', '.flac']) {
+      if (fsSync.existsSync(path.join(audioDir, `${baseName}${ext}`))) {
+        return `${baseName}${ext}`
+      }
     }
 
-    const buffer = await withTimeout(
-      downloadMediaMessage(
-        msg,
-        'buffer',
-        {},
-        {
-          rekey: false
-        }
-      ),
-      30000,
-      'audio download timeout'
-    )
+    const buffer = await downloadIncomingMediaBuffer(msg, audioMessage, {
+      maxBytes: MAX_AUDIO_BYTES,
+      timeoutMs: 30000,
+      label: '[whatsapp-audio]'
+    })
 
     if (buffer) {
-      const fsSync = require('fs')
-      if (buffer.length > MAX_AUDIO_BYTES) {
-        momai.log(
-          `[whatsapp-audio] Áudio grande demais (${buffer.length} bytes > ${MAX_AUDIO_BYTES}); ignorado`
-        )
-        return null
-      }
-      const audioDir = path.join(momai.storage.storageDir, 'audio')
-      if (!fsSync.existsSync(audioDir)) {
-        fsSync.mkdirSync(audioDir, { recursive: true })
-      }
-      const filename = `${sanitizeMediaFilename(msg.key.id, String(Date.now()))}.ogg`
+      const ext = _detectAudioExtension(buffer, audioMessage.mimetype)
+      const filename = `${baseName}${ext}`
       const filePath = path.join(audioDir, filename)
       fsSync.writeFileSync(filePath, buffer)
       momai.log(`[whatsapp-audio] Saved audio message: ${filename}`)
@@ -4594,44 +4649,22 @@ async function saveIncomingSticker(msg) {
       fsSync.mkdirSync(stickerDir, { recursive: true })
     }
 
-    const baseName = sanitizeMediaFilename(msg.key?.id, '')
-    if (baseName) {
-      const existingFilename = `${baseName}.webp`
-      const existingPath = path.join(stickerDir, existingFilename)
-      if (fsSync.existsSync(existingPath)) {
-        return existingFilename
-      }
-    }
-
-    const baileys = require('@whiskeysockets/baileys')
-    const downloadMediaMessage = baileys.downloadMediaMessage || baileys.default?.downloadMediaMessage
-    if (!downloadMediaMessage) {
-      momai.log(`[whatsapp-sticker] downloadMediaMessage helper not found in Baileys`)
-      return null
+    const baseName = _mediaDedupeBaseName(msg) || sanitizeMediaFilename(msg.key?.id, String(Date.now()))
+    const existingFilename = `${baseName}.webp`
+    const existingPath = path.join(stickerDir, existingFilename)
+    if (fsSync.existsSync(existingPath)) {
+      return existingFilename
     }
 
     const msgToDownload = innerMsg !== rawMsg ? { ...msg, message: innerMsg } : msg
-    const buffer = await withTimeout(
-      downloadMediaMessage(
-        msgToDownload,
-        'buffer',
-        {},
-        {
-          rekey: false
-        }
-      ),
-      30000,
-      'sticker download timeout'
-    )
+    const buffer = await downloadIncomingMediaBuffer(msgToDownload, stickerMessage, {
+      maxBytes: MAX_STICKER_BYTES,
+      timeoutMs: 30000,
+      label: '[whatsapp-sticker]'
+    })
 
     if (buffer) {
-      if (buffer.length > MAX_STICKER_BYTES) {
-        momai.log(
-          `[whatsapp-sticker] Sticker grande demais (${buffer.length} bytes > ${MAX_STICKER_BYTES}); ignorado`
-        )
-        return null
-      }
-      const filename = `${sanitizeMediaFilename(msg.key?.id, String(Date.now()))}.webp`
+      const filename = `${baseName}.webp`
       const filePath = path.join(stickerDir, filename)
       fsSync.writeFileSync(filePath, buffer)
       momai.log(`[whatsapp-sticker] Saved sticker message: ${filename} (${buffer.length} bytes)`)
@@ -4669,46 +4702,23 @@ async function saveIncomingImage(msg) {
       fsSync.mkdirSync(imageDir, { recursive: true })
     }
 
-    const baseName = sanitizeMediaFilename(msg.key?.id, '')
-    if (baseName) {
-      for (const ext of ['.jpg', '.png', '.webp']) {
-        if (fsSync.existsSync(path.join(imageDir, `${baseName}${ext}`))) {
-          return `${baseName}${ext}`
-        }
+    const baseName = _mediaDedupeBaseName(msg) || sanitizeMediaFilename(msg.key?.id, String(Date.now()))
+    for (const ext of ['.jpg', '.png', '.webp', '.gif']) {
+      if (fsSync.existsSync(path.join(imageDir, `${baseName}${ext}`))) {
+        return `${baseName}${ext}`
       }
-    }
-
-    const baileys = require('@whiskeysockets/baileys')
-    const downloadMediaMessage = baileys.downloadMediaMessage || baileys.default?.downloadMediaMessage
-    if (!downloadMediaMessage) {
-      momai.log(`[whatsapp-image] downloadMediaMessage helper not found in Baileys`)
-      return null
     }
 
     const msgToDownload = innerMsg !== rawMsg ? { ...msg, message: innerMsg } : msg
-    const buffer = await withTimeout(
-      downloadMediaMessage(
-        msgToDownload,
-        'buffer',
-        {},
-        {
-          rekey: false
-        }
-      ),
-      30000,
-      'image download timeout'
-    )
+    const buffer = await downloadIncomingMediaBuffer(msgToDownload, imageMessage, {
+      maxBytes: MAX_IMAGE_BYTES,
+      timeoutMs: 30000,
+      label: '[whatsapp-image]'
+    })
 
     if (buffer) {
-      if (buffer.length > MAX_IMAGE_BYTES) {
-        momai.log(
-          `[whatsapp-image] Image too large (${buffer.length} bytes > ${MAX_IMAGE_BYTES}); skipped`
-        )
-        return null
-      }
-      const mimetype = String(imageMessage.mimetype || '')
-      const ext = mimetype.includes('png') ? '.png' : mimetype.includes('webp') ? '.webp' : '.jpg'
-      const filename = `${sanitizeMediaFilename(msg.key?.id, String(Date.now()))}${ext}`
+      const ext = _detectImageExtension(buffer, imageMessage.mimetype)
+      const filename = `${baseName}${ext}`
       const filePath = path.join(imageDir, filename)
       fsSync.writeFileSync(filePath, buffer)
       momai.log(`[whatsapp-image] Saved image message: ${filename} (${buffer.length} bytes)`)
@@ -4752,47 +4762,32 @@ async function saveIncomingDocument(msg) {
     }
 
     const rawName = String(documentMessage.fileName || '').trim()
-    const safeBase = sanitizeMediaFilename(rawName.replace(/\.[A-Za-z0-9]{1,5}$/, ''), '')
-    const originalExt = (rawName.match(/\.[A-Za-z0-9]{1,5}$/) || ['.bin'])[0].toLowerCase()
-    if (safeBase) {
-      const existingPath = path.join(documentDir, `${safeBase}${originalExt}`)
-      if (fsSync.existsSync(existingPath)) {
-        return { filename: `${safeBase}${originalExt}`, displayName: rawName || `${safeBase}${originalExt}` }
-      }
-    }
-
-    const baileys = require('@whiskeysockets/baileys')
-    const downloadMediaMessage = baileys.downloadMediaMessage || baileys.default?.downloadMediaMessage
-    if (!downloadMediaMessage) {
-      momai.log(`[whatsapp-document] downloadMediaMessage helper not found in Baileys`)
-      return null
-    }
+    const stem = _mediaDedupeBaseName(msg) || sanitizeMediaFilename(msg.key?.id, `doc-${Date.now()}`)
 
     const msgToDownload = innerMsg !== rawMsg ? { ...msg, message: innerMsg } : msg
-    const buffer = await withTimeout(
-      downloadMediaMessage(
-        msgToDownload,
-        'buffer',
-        {},
-        {
-          rekey: false
-        }
-      ),
-      60000,
-      'document download timeout'
-    )
+    const buffer = await downloadIncomingMediaBuffer(msgToDownload, documentMessage, {
+      maxBytes: MAX_DOCUMENT_BYTES,
+      timeoutMs: 60000,
+      label: '[whatsapp-document]'
+    })
 
     if (buffer) {
-      if (buffer.length > MAX_DOCUMENT_BYTES) {
-        momai.log(
-          `[whatsapp-document] Document too large (${buffer.length} bytes > ${MAX_DOCUMENT_BYTES}); skipped`
-        )
-        return null
-      }
-      const stem = safeBase || sanitizeMediaFilename(msg.key?.id, String(Date.now()))
-      const filename = `${stem}-${sanitizeMediaFilename(String(Date.now()), 'doc')}${originalExt}`
+      const ext = _resolveSafeDocumentExtension({
+        fileName: rawName,
+        mimetype: documentMessage.mimetype,
+        buffer
+      })
+      // Identity is chat+sender+message id; the sender's filename is display
+      // text only and can never point at another sender's saved file.
+      const filename = `${stem}${ext}`
       const filePath = path.join(documentDir, filename)
+      if (fsSync.existsSync(filePath)) {
+        return { filename, displayName: rawName || filename }
+      }
       fsSync.writeFileSync(filePath, buffer)
+      if (rawName && path.extname(rawName).toLowerCase() !== ext) {
+        momai.log(`[whatsapp-document] Extension normalized from "${rawName}" to "${filename}"`)
+      }
       momai.log(`[whatsapp-document] Saved document message: ${filename} (${buffer.length} bytes)`)
       return { filename, displayName: rawName || filename }
     }
@@ -4827,52 +4822,23 @@ async function saveIncomingVideo(msg) {
       fsSync.mkdirSync(videoDir, { recursive: true })
     }
 
-    const baseName = sanitizeMediaFilename(msg.key?.id, '')
-    if (baseName) {
-      for (const ext of ['.mp4', '.3gp', '.mov', '.webm']) {
-        if (fsSync.existsSync(path.join(videoDir, `${baseName}${ext}`))) {
-          return `${baseName}${ext}`
-        }
+    const baseName = _mediaDedupeBaseName(msg) || sanitizeMediaFilename(msg.key?.id, String(Date.now()))
+    for (const ext of ['.mp4', '.3gp', '.mov', '.webm']) {
+      if (fsSync.existsSync(path.join(videoDir, `${baseName}${ext}`))) {
+        return `${baseName}${ext}`
       }
-    }
-
-    const baileys = require('@whiskeysockets/baileys')
-    const downloadMediaMessage = baileys.downloadMediaMessage || baileys.default?.downloadMediaMessage
-    if (!downloadMediaMessage) {
-      momai.log(`[whatsapp-video] downloadMediaMessage helper not found in Baileys`)
-      return null
     }
 
     const msgToDownload = innerMsg !== rawMsg ? { ...msg, message: innerMsg } : msg
-    const buffer = await withTimeout(
-      downloadMediaMessage(
-        msgToDownload,
-        'buffer',
-        {},
-        {
-          rekey: false
-        }
-      ),
-      60000,
-      'video download timeout'
-    )
+    const buffer = await downloadIncomingMediaBuffer(msgToDownload, videoMessage, {
+      maxBytes: MAX_VIDEO_BYTES,
+      timeoutMs: 60000,
+      label: '[whatsapp-video]'
+    })
 
     if (buffer) {
-      if (buffer.length > MAX_VIDEO_BYTES) {
-        momai.log(
-          `[whatsapp-video] Video too large (${buffer.length} bytes > ${MAX_VIDEO_BYTES}); skipped`
-        )
-        return null
-      }
-      const mimetype = String(videoMessage.mimetype || '')
-      const ext = mimetype.includes('3gpp')
-        ? '.3gp'
-        : mimetype.includes('quicktime')
-          ? '.mov'
-          : mimetype.includes('webm')
-            ? '.webm'
-            : '.mp4'
-      const filename = `${sanitizeMediaFilename(msg.key?.id, String(Date.now()))}${ext}`
+      const ext = _detectVideoExtension(buffer, videoMessage.mimetype)
+      const filename = `${baseName}${ext}`
       const filePath = path.join(videoDir, filename)
       fsSync.writeFileSync(filePath, buffer)
       momai.log(`[whatsapp-video] Saved video message: ${filename} (${buffer.length} bytes)`)
@@ -4902,6 +4868,26 @@ function openDocumentWithDefaultApp(filename) {
     if (!fsSync.existsSync(resolved)) {
       return resolve({ ok: false, error: 'Documento não encontrado. Ele pode ter expirado.' })
     }
+    try {
+      const stat = fsSync.statSync(resolved)
+      if (!stat.isFile()) {
+        return resolve({ ok: false, error: 'O caminho do documento não é um arquivo.' })
+      }
+      if (_hasDangerousFileSignature) {
+        const fd = fsSync.openSync(resolved, 'r')
+        try {
+          const head = Buffer.alloc(16)
+          fsSync.readSync(fd, head, 0, head.length, 0)
+          if (_hasDangerousFileSignature(head)) {
+            return resolve({ ok: false, error: 'Arquivo executável ou script bloqueado por segurança.' })
+          }
+        } finally {
+          fsSync.closeSync(fd)
+        }
+      }
+    } catch (err: any) {
+      return resolve({ ok: false, error: err?.message || 'Falha ao validar o documento.' })
+    }
     // execFile (no shell): the path is passed as an argument, so a filename
     // can never be interpreted as a command (item 16).
     const opener =
@@ -4930,42 +4916,56 @@ function resolveJidForSending(contact) {
   return resolved
 }
 
+function resolveRecipientForSending(contact) {
+  const result = _resolveRecipientForSendingPure(contact, {
+    waContacts,
+    contactNames,
+    resolveDisplayName: _resolveWaContactDisplayName
+  })
+  if (contact && result?.jid) {
+    momai.log(`[resolveRecipientForSending] Input contact="${contact}" -> "${result.jid}"`)
+  }
+  return result
+}
+
 /**
- * Resolve o JID @g.us de um grupo pelo NOME exibido — o valor que o usuário
- * digita/seleciona na ação (o JID fica resolvido por trás). Primeiro procura
+ * Resolve o JID @g.us de um grupo pelo NOME exibido com match exato
+ * normalizado — o valor que o usuário digita/seleciona na ação (o JID fica
+ * resolvido por trás). Ambiguidade vira erro com candidatos. Primeiro procura
  * no cache waContacts; se o grupo não estiver lá (fetch inicial falhou, grupo
  * criado depois), busca os grupos do WhatsApp sob demanda
  * (groupFetchAllParticipating) com cooldown e tenta de novo.
  */
-async function findGroupJidByDisplayName(name) {
-  const clean = String(name || '').trim().toLowerCase()
-  if (!clean) return null
+async function resolveGroupRecipientForSending(name) {
+  const clean = String(name || '').trim()
+  if (!clean) return { ok: false, error: 'Nome de grupo não informado.' }
 
-  const matchInCache = () =>
-    Object.values<any>(waContacts).find(
-      (c) => c && c.id && c.id.endsWith('@g.us') && _groupNameMatches(c, clean)
-    )
+  const matchInCache = () => _findExactGroupCandidates(waContacts, clean)
 
-  const cached = matchInCache()
-  if (cached) return cached.id
-
-  if (sock && connected && Date.now() - lastGroupFetchTs > GROUP_FETCH_COOLDOWN_MS) {
+  let candidates = matchInCache()
+  if (
+    candidates.length === 0 &&
+    sock &&
+    connected &&
+    Date.now() - lastGroupFetchTs > GROUP_FETCH_COOLDOWN_MS
+  ) {
     lastGroupFetchTs = Date.now()
     await fetchAndStoreGroups()
-    const fresh = matchInCache()
-    if (fresh) return fresh.id
+    candidates = matchInCache()
   }
-
-  return null
-}
-
-function _groupNameMatches(contact, clean) {
-  const candidates = [contact.name, contact.notify, contact.verifiedName]
-    .filter((s) => s && typeof s === 'string')
-    .map((s) => String(s).trim().toLowerCase())
-    .filter((s) => s && s !== 'grupo')
-  if (candidates.includes(clean)) return true
-  return candidates.some((s) => s.includes(clean) || clean.includes(s))
+  if (candidates.length === 1) return { ok: true, jid: candidates[0].jid }
+  if (candidates.length > 1) {
+    const listed = candidates
+      .map((candidate) => `${candidate.label} (${candidate.jid})`)
+      .join(', ')
+    return {
+      ok: false,
+      ambiguous: true,
+      candidates: candidates.map((candidate) => candidate.jid),
+      error: `Nome de grupo ambíguo "${name}": ${listed}. Use o JID do grupo para escolher.`
+    }
+  }
+  return { ok: false, notFound: true }
 }
 
 // Builds the Baileys message content (with image → caption). Implementação em
@@ -5037,13 +5037,36 @@ async function sendMessage(
   // Valida/decodifica conteúdo antes de qualquer retry. Apenas arquivos
   // dentro da pasta da extensão são aceitos por caminho (item 2); a UI envia
   // anexos como data URI/base64 e continua funcionando normalmente.
-  // Imagem por caminho de FORA da extensão (ex.: print salvo por outra
-  // extensão) só é lida quando a chamada vem de um turno interativo — nesse
-  // caso o host já pediu a confirmação do usuário antes de executar.
+  // Imagem por caminho de FORA da extensão só é lida quando o host aprovou
+  // explicitamente o caminho/pasta para esta chamada (nunca por threadId).
   const content = buildMessageContent(message, image, sticker, gif, document, {
     allowedFileBase: momai.storage.storageDir,
-    allowExternalImagePaths: mediaOpts?.allowExternalImagePaths === true
+    approvedImagePaths: Array.isArray(mediaOpts?.approvedImagePaths)
+      ? mediaOpts.approvedImagePaths
+      : []
   })
+
+  // Baileys downloads URL media with axios (maxBodyLength: Infinity). Fetch
+  // remote sticker/GIF media ourselves first: DNS + redirect validation on
+  // every hop, hard byte ceiling, then hand a bounded Buffer to Baileys.
+  if (content.sticker && typeof content.sticker === 'object' && content.sticker.url) {
+    const fetched = await _downloadRemoteMediaBuffer(content.sticker.url, MAX_STICKER_BYTES, {
+      label: 'sticker remoto'
+    })
+    content.sticker = fetched.buffer
+  }
+  if (content.video && typeof content.video === 'object' && content.video.url) {
+    const fetched = await _downloadRemoteMediaBuffer(content.video.url, MAX_VIDEO_BYTES, {
+      label: 'gif remoto'
+    })
+    content.video = fetched.buffer
+  }
+  if (content.document && typeof content.document === 'object' && content.document.url) {
+    const fetched = await _downloadRemoteMediaBuffer(content.document.url, MAX_VIDEO_BYTES, {
+      label: 'gif remoto'
+    })
+    content.document = fetched.buffer
+  }
 
   // Resposta a Status: cita a story original para o WhatsApp renderizar
   // "Nome · Status" com a prévia da mídia no destinatário. Sem a story em
@@ -5065,17 +5088,29 @@ async function sendMessage(
   const resolveStart = Date.now()
   console.log(`[PERF] sendMessage RESOLVE_JID_START contact=${contact} time=${Date.now() - t0}ms`)
   for (let attempt = 1; attempt <= MAX_RESOLVE_RETRIES; attempt++) {
-    jid = resolveJidForSending(contact)
+    const resolution = resolveRecipientForSending(contact)
+    if (!resolution || !resolution.ok) {
+      throw new Error(resolution?.error || `Destinatário inválido: "${contact}"`)
+    }
+    jid = resolution.jid
     console.log(`[PERF] sendMessage RESOLVE_JID attempt=${attempt} contact="${contact}" -> "${jid}" time=${Date.now() - t0}ms`)
-    if (jid && jid.includes('@')) break
+    if (jid && jid.includes('@')) {
+      if (!_isAllowedSendJid(jid)) {
+        throw new Error(`JID de destino não permitido: "${contact}"`)
+      }
+      break
+    }
 
     // Nome cru (sem '@'): pode ser nome de GRUPO ainda não sincronizado. Busca
-    // os grupos sob demanda (fetch com cooldown próprio de grupos) e resolve
-    // pelo nome exibido — o valor salvo na ação é o nome, o JID fica por trás.
+    // os grupos sob demanda (com cooldown próprio) e resolve por match exato
+    // normalizado; ambiguidade falha com candidatos.
     if (jid && !jid.includes('@')) {
-      const groupJid = await findGroupJidByDisplayName(contact)
-      if (groupJid) {
-        jid = groupJid
+      const groupResult = await resolveGroupRecipientForSending(contact)
+      if (!groupResult.ok && groupResult.ambiguous) {
+        throw new Error(groupResult.error)
+      }
+      if (groupResult.ok) {
+        jid = groupResult.jid
         momai.log(`sendMessage: resolved group by name "${contact}" -> ${jid}`)
         break
       }
@@ -5103,7 +5138,13 @@ async function sendMessage(
     )
   }
 
+  if (!_isAllowedSendJid(jid)) {
+    throw new Error(`JID de destino não permitido: "${jid}"`)
+  }
   const isGroup = jid.endsWith('@g.us')
+  if (!_allowSend(jid)) {
+    throw new Error('Muitos envios seguidos para este contato. Aguarde alguns segundos.')
+  }
   stage('jid', `contact="${contact}" -> "${jid}" group=${isGroup}`)
   momai.log(
     `sendMessage: contact="${contact}" resolved_jid="${jid}" group=${isGroup} msg="${(message || '').substring(0, 40)}" image=${image ? 'yes' : 'no'}`
@@ -5219,6 +5260,9 @@ async function sendMessage(
           }
         }
         if (entry?.jid && entry.jid !== jid) {
+          if (!_isAllowedSendJid(entry.jid)) {
+            throw new Error(`JID de destino não permitido: "${entry.jid}"`)
+          }
           momai.log(`sendMessage: updating target JID from "${jid}" to canonical "${entry.jid}"`)
           jid = entry.jid
         } else if (!entry && anyLidEntry) {
@@ -5295,11 +5339,15 @@ async function sendMessage(
       break
     } catch (err: any) {
       lastError = err
+      const classification = classifySendError(err)
       stage(
         `send_fail`,
-        `attempt=${attempt} took ${Date.now() - attemptStart}ms err="${err.message}"`
+        `attempt=${attempt} took ${Date.now() - attemptStart}ms err="${err.message}" retryable=${classification.retryable} reason=${classification.reason}`
       )
-      momai.log(`sendMessage attempt ${attempt}/${MAX_RETRIES} failed: ${err.message}`)
+      momai.log(
+        `sendMessage attempt ${attempt}/${MAX_RETRIES} failed: ${err.message} ` +
+          `(retryable=${classification.retryable}, reason=${classification.reason})`
+      )
       if (err && err.data !== undefined) {
         momai.log(`sendMessage error code/data: ${JSON.stringify(err.data)}`)
       }
@@ -5309,7 +5357,14 @@ async function sendMessage(
         )
       }
 
-      if (attempt < MAX_RETRIES) {
+      // Only retry failures known to happen before transmission (e.g. missing
+      // pre-key session). Timeouts/unknown errors may already be delivered;
+      // retrying them duplicates messages. Permanent errors stop immediately.
+      if (!classification.retryable || attempt >= MAX_RETRIES) {
+        lastError = err
+        break
+      }
+      if (classification.retryable && attempt < MAX_RETRIES) {
         const delayMs = 1500
         if (isGroup) {
           await resetGroupSenderKeyMemory(jid)
@@ -5518,8 +5573,11 @@ if (typeof process.send === 'function') {
  * generous enough for multi-attachment sends.
  */
 const recentSendsByContact = new Map()
-function _allowSend(contact) {
-  const key = String(contact || '').trim().toLowerCase()
+function _allowSend(target) {
+  // Keyed by the resolved destination JID/phone so aliases and display names
+  // share the same budget, and every sender path (message, voice, reaction)
+  // goes through the same limiter.
+  const key = _normalizeRateLimitKey(target)
   if (!key) return false
   const now = Date.now()
   const windowStart = now - SEND_RATE_WINDOW_MS
@@ -5569,13 +5627,6 @@ process.on('message', async (msg) => {
             }
             break
           }
-          if (!_allowSend(contactArg)) {
-            result = {
-              ok: false,
-              error: 'Muitos envios seguidos para este contato. Aguarde alguns segundos.'
-            }
-            break
-          }
           const statusContext =
             args.statusContext && typeof args.statusContext === 'object'
               ? args.statusContext
@@ -5608,11 +5659,18 @@ process.on('message', async (msg) => {
               quotedParam,
               mediaOpts
             )
-          // Interactive turns carry the threadId; the host's approval gate
-          // (media_path_policy) only runs for those calls, so only they may
-          // read an image from outside the extension storage.
+          // External image paths require an explicit host-approved list for
+          // this call. threadId alone is never consent (prompt injection can
+          // carry a threadId into a turn and exfiltrate local images).
+          const rawApprovedImagePaths = Array.isArray(msg.payload?.approvedImagePaths)
+            ? msg.payload.approvedImagePaths
+            : Array.isArray(msg.payload?.approvedPaths)
+              ? msg.payload.approvedPaths
+              : []
           const mediaOpts = {
-            allowExternalImagePaths: Boolean(msg.threadId || msg.payload?.threadId)
+            approvedImagePaths: rawApprovedImagePaths.filter(
+              (entry) => typeof entry === 'string' && entry.trim().length > 0
+            )
           }
           try {
             const rawImages = Array.isArray(args.images)
@@ -5687,6 +5745,13 @@ process.on('message', async (msg) => {
             result = { ok: false, error: 'Destinatário e texto são obrigatórios.' }
             break
           }
+          if (text.length > MAX_TTS_TEXT_CHARS) {
+            result = {
+              ok: false,
+              error: `Texto muito longo para áudio (máx. ${MAX_TTS_TEXT_CHARS} caracteres).`
+            }
+            break
+          }
           if (!sock || !connected) {
             const ready = await waitForConnection(8000)
             if (!ready || !sock || !connected) {
@@ -5702,54 +5767,106 @@ process.on('message', async (msg) => {
           }
 
           // 1. Sintetizar áudio chamando a API de TTS da MomAI
-          const apiUrl = process.env.MOMAI_API_URL || 'http://127.0.0.1:8050'
+          const rawApiUrl = process.env.MOMAI_API_URL || 'http://127.0.0.1:8050'
+          const apiUrl = _normalizeAllowedApiBaseUrl(rawApiUrl)
+          if (!apiUrl) {
+            result = {
+              ok: false,
+              error: `MOMAI_API_URL inválida: "${rawApiUrl}" (use https:// ou http:// em loopback).`
+            }
+            break
+          }
           const token = process.env.MOMAI_SESSION_TOKEN || ''
           let audioBuffer: Buffer
           let mimeType = ptt ? 'audio/ogg; codecs=opus' : 'audio/mpeg'
 
           try {
-            const synthRes = await fetch(`${apiUrl}/voice/tts/synthesize`, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(token ? { 'X-Session-Token': token } : {})
+            const synthData = (await _fetchWithTimeout(
+              fetch,
+              `${apiUrl}/voice/tts/synthesize`,
+              {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...(token ? { 'X-Session-Token': token } : {})
+                },
+                body: JSON.stringify({
+                  text,
+                  format: ptt ? 'ogg' : 'mp3'
+                })
               },
-              body: JSON.stringify({
-                text,
-                format: ptt ? 'ogg' : 'mp3'
-              })
-            })
+              20000,
+              async (synthRes) => {
+                if (!synthRes.ok) {
+                  const errBody = (await _readResponseJsonWithLimit(
+                    synthRes,
+                    64 * 1024,
+                    'erro TTS'
+                  ).catch(() => ({}))) as any
+                  throw new Error(errBody.error || `HTTP ${synthRes.status}`)
+                }
+                return await _readResponseJsonWithLimit(
+                  synthRes,
+                  MAX_TTS_JSON_BYTES,
+                  'resposta TTS'
+                )
+              }
+            )) as any
 
-            if (!synthRes.ok) {
-              const errBody = (await synthRes.json().catch(() => ({}))) as any
-              throw new Error(errBody.error || `HTTP ${synthRes.status}`)
-            }
-
-            const synthData = (await synthRes.json()) as any
-            if (!synthData.audioBase64) {
+            if (!synthData.audioBase64 || typeof synthData.audioBase64 !== 'string') {
               throw new Error('Retorno do TTS sem áudio.')
             }
-
+            const approxBytes = Math.ceil((synthData.audioBase64.length * 3) / 4)
+            if (approxBytes > MAX_AUDIO_BYTES) {
+              throw new Error(
+                `Áudio TTS muito grande (~${Math.round(approxBytes / 1024 / 1024)}MB, máx. ${Math.round(MAX_AUDIO_BYTES / 1024 / 1024)}MB).`
+              )
+            }
             audioBuffer = Buffer.from(synthData.audioBase64, 'base64')
+            if (audioBuffer.length > MAX_AUDIO_BYTES) {
+              throw new Error(
+                `Áudio TTS muito grande (${Math.round(audioBuffer.length / 1024 / 1024)}MB, máx. ${Math.round(MAX_AUDIO_BYTES / 1024 / 1024)}MB).`
+              )
+            }
             mimeType = synthData.mimeType || (ptt ? 'audio/ogg; codecs=opus' : 'audio/mpeg')
           } catch (err: any) {
-            momai.log(`[whatsapp] send_voice_note TTS failed: ${err.message}`)
+            const errMsg =
+              err?.name === 'AbortError' || err?.code === 'ABORT_ERR'
+                ? 'tempo esgotado na síntese'
+                : err.message
+            momai.log(`[whatsapp] send_voice_note TTS failed: ${errMsg}`)
             result = {
               ok: false,
-              error: `Falha ao sintetizar áudio com TTS: ${err.message}`,
-              directResponse: `Não foi possível gerar a voz da MomAI para o áudio: ${err.message}`
+              error: `Falha ao sintetizar áudio com TTS: ${errMsg}`,
+              directResponse: `Não foi possível gerar a voz da MomAI para o áudio: ${errMsg}`
             }
             break
           }
 
-          // 2. Resolver JID
-          let jid = resolveJidForSending(contact)
+          // 2. Resolver JID (match exato normalizado, ambiguidade falha)
+          const resolution = resolveRecipientForSending(contact)
+          if (!resolution || !resolution.ok) {
+            result = {
+              ok: false,
+              error: resolution?.error || `Contato ou grupo "${contact}" não encontrado.`
+            }
+            break
+          }
+          let jid = resolution.jid
           if (!jid || !jid.includes('@')) {
-            const groupJid = await findGroupJidByDisplayName(contact)
-            if (groupJid) jid = groupJid
+            const groupResult = await resolveGroupRecipientForSending(contact)
+            if (!groupResult.ok && groupResult.ambiguous) {
+              result = { ok: false, error: groupResult.error }
+              break
+            }
+            if (groupResult.ok) jid = groupResult.jid
           }
           if (!jid || !jid.includes('@')) {
             result = { ok: false, error: `Contato ou grupo "${contact}" não encontrado.` }
+            break
+          }
+          if (!_isAllowedSendJid(jid)) {
+            result = { ok: false, error: `JID de destino não permitido: "${jid}"` }
             break
           }
 
@@ -5763,12 +5880,23 @@ process.on('message', async (msg) => {
               const entries = Array.isArray(owa) ? owa : null
               const entry = entries?.find((r) => r?.jid)
               if (entry?.jid && entry.jid !== jid) {
+                if (!_isAllowedSendJid(entry.jid)) {
+                  result = { ok: false, error: `JID de destino não permitido: "${entry.jid}"` }
+                  break
+                }
                 momai.log(`[send_voice_note] updating target JID from "${jid}" to canonical "${entry.jid}"`)
                 jid = entry.jid
               }
             } catch (err: any) {
               momai.log(`[send_voice_note] onWhatsApp check skipped/failed: ${err.message}`)
             }
+          }
+          if (!_allowSend(jid)) {
+            result = {
+              ok: false,
+              error: 'Muitos envios seguidos para este contato. Aguarde alguns segundos.'
+            }
+            break
           }
 
           // 3. Enviar áudio via Baileys
@@ -5881,13 +6009,29 @@ process.on('message', async (msg) => {
             result = { ok: false, error: 'WhatsApp desconectado.' }
             break
           }
-          let jid = resolveJidForSending(contact)
+          const resolution = resolveRecipientForSending(contact)
+          if (!resolution || !resolution.ok) {
+            result = {
+              ok: false,
+              error: resolution?.error || `Contato "${contact}" não encontrado.`
+            }
+            break
+          }
+          let jid = resolution.jid
           if (!jid || !jid.includes('@')) {
-            const groupJid = await findGroupJidByDisplayName(contact)
-            if (groupJid) jid = groupJid
+            const groupResult = await resolveGroupRecipientForSending(contact)
+            if (!groupResult.ok && groupResult.ambiguous) {
+              result = { ok: false, error: groupResult.error }
+              break
+            }
+            if (groupResult.ok) jid = groupResult.jid
           }
           if (!jid || !jid.includes('@')) {
             result = { ok: false, error: `Contato "${contact}" não encontrado.` }
+            break
+          }
+          if (!_isAllowedSendJid(jid)) {
+            result = { ok: false, error: `JID de destino não permitido: "${jid}"` }
             break
           }
           const isGroup = jid.endsWith('@g.us')
@@ -5945,6 +6089,17 @@ process.on('message', async (msg) => {
             key.participant = participant
           }
 
+          if (!_isAllowedSendJid(destinationJid)) {
+            result = { ok: false, error: `JID de destino não permitido: "${destinationJid}"` }
+            break
+          }
+          if (!_allowSend(destinationJid)) {
+            result = {
+              ok: false,
+              error: 'Muitos envios seguidos para este contato. Aguarde alguns segundos.'
+            }
+            break
+          }
           momai.log(`[whatsapp] send_reaction: emoji="${emoji}", msgId=${messageId}, destJid=${destinationJid}, remoteJid=${targetRemoteJid}, fromMe=${isFromMe}, participant=${participant || 'none'}`)
 
           try {
@@ -6554,26 +6709,39 @@ process.on('message', async (msg) => {
           const query = (msg.payload?.args?.query || '').trim()
           const limit = Math.min(Number(msg.payload?.args?.limit) || 20, 20)
           // GIPHY is the only source that returns native MP4, which WhatsApp
-          // requires for a playable GIF. MOMAI_GIPHY_API_KEY overrides the
-          // bundled example key (public test key published by Giphy itself).
-          // When Giphy fails, the keyless Nekos fallback returns .gif files,
-          // which the send path delivers as downloadable documents.
-          const giphyKey =
-            String(process.env.MOMAI_GIPHY_API_KEY || '').trim() || GIPHY_EXAMPLE_KEY
+          // requires for a playable GIF. No API key is bundled: the host may
+          // provide MOMAI_GIPHY_API_KEY, sent only via request headers (never
+          // in the URL/query string). Without a key we use the keyless Nekos
+          // fallback, which returns .gif files delivered as documents.
+          const giphyKey = String(process.env.MOMAI_GIPHY_API_KEY || '').trim()
           const USER_AGENT = 'MomAI (https://github.com/WesleyQDev/MomAI)'
 
           if (giphyKey) {
             try {
               const endpoint = query
-                ? `https://api.giphy.com/v1/gifs/search?api_key=${encodeURIComponent(giphyKey)}&q=${encodeURIComponent(query)}&limit=${limit}&rating=g`
-                : `https://api.giphy.com/v1/gifs/trending?api_key=${encodeURIComponent(giphyKey)}&limit=${limit}&rating=g`
-              const resp = await withTimeout(
-                fetch(endpoint, { headers: { 'User-Agent': USER_AGENT } }),
+                ? `https://api.giphy.com/v1/gifs/search?q=${encodeURIComponent(query)}&limit=${limit}&rating=g`
+                : `https://api.giphy.com/v1/gifs/trending?limit=${limit}&rating=g`
+              const data = (await _fetchWithTimeout(
+                fetch,
+                endpoint,
+                {
+                  headers: {
+                    'User-Agent': USER_AGENT,
+                    Authorization: `Bearer ${giphyKey}`,
+                    'x-api-key': giphyKey
+                  }
+                },
                 8000,
-                'giphy timeout'
-              )
-              if (resp.ok) {
-                const data = (await resp.json()) as any
+                async (resp) => {
+                  if (!resp.ok) return null
+                  return await _readResponseJsonWithLimit(
+                    resp,
+                    MAX_GIF_JSON_BYTES,
+                    'resposta Giphy'
+                  )
+                }
+              )) as any
+              if (data) {
                 if (data?.data && Array.isArray(data.data) && data.data.length > 0) {
                   const gifs = data.data
                     .map((item: any) => ({
@@ -6671,13 +6839,23 @@ process.on('message', async (msg) => {
           }
 
           try {
-            const resp = await withTimeout(
-              fetch(fetchUrl, { headers: { 'User-Agent': USER_AGENT } }),
+            const gifResponse = await _fetchWithTimeout(
+              fetch,
+              fetchUrl,
+              { headers: { 'User-Agent': USER_AGENT } },
               8000,
-              'gif search timeout'
+              async (resp) => {
+                if (!resp.ok) return { status: resp.status, data: null }
+                const data = await _readResponseJsonWithLimit(
+                  resp,
+                  MAX_GIF_JSON_BYTES,
+                  'resposta de GIFs'
+                )
+                return { status: resp.status, data }
+              }
             )
-            if (resp.ok) {
-              const data = (await resp.json()) as any
+            if (gifResponse.data) {
+              const data = gifResponse.data as any
               const gifs = (data?.results || [])
                 .map((item: any) => {
                   const safeUrl = _sanitizeRemoteMediaUrl(item.url)
@@ -6694,7 +6872,7 @@ process.on('message', async (msg) => {
                 .filter(Boolean)
               result = { ok: true, gifs }
             } else {
-              result = { ok: false, error: `HTTP ${resp.status}`, gifs: [] }
+              result = { ok: false, error: `HTTP ${gifResponse.status}`, gifs: [] }
             }
           } catch (err: any) {
             result = { ok: false, error: err?.message || 'Fetch error', gifs: [] }
