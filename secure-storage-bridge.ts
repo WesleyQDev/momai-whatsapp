@@ -18,15 +18,17 @@
 
 const SECURE_STORAGE_TIMEOUT_MS = 5000
 
-const pending = new Map()
+const pending = new Map<string, { resolve: (value: any) => void; timeout: ReturnType<typeof setTimeout> }>()
 let nextId = 1
 
 if (typeof process !== 'undefined' && typeof process.on === 'function') {
-  process.on('message', (msg) => {
-    if (!msg || typeof msg !== 'object') return
+  process.on('message', (rawMsg) => {
+    if (!rawMsg || typeof rawMsg !== 'object') return
+    const msg = rawMsg as { type?: string; requestId?: string; ack?: any }
     if (
-      msg.type === 'secure-storage:encrypt-result' ||
-      msg.type === 'secure-storage:decrypt-result'
+      typeof msg.requestId === 'string' &&
+      (msg.type === 'secure-storage:encrypt-result' ||
+        msg.type === 'secure-storage:decrypt-result')
     ) {
       const handler = pending.get(msg.requestId)
       if (handler) {
@@ -38,7 +40,7 @@ if (typeof process !== 'undefined' && typeof process.on === 'function') {
   })
 }
 
-function _request(requestType, payload) {
+function _request(requestType: string, payload: unknown) {
   return new Promise<any>((resolve) => {    if (typeof process === 'undefined' || typeof process.send !== 'function') {
       resolve(null)
       return
@@ -62,7 +64,7 @@ function _request(requestType, payload) {
 /**
  * Encrypt a plaintext string. Returns base64-encoded ciphertext, or null on failure/timeout.
  */
-async function encryptForStorage(plain) {
+async function encryptForStorage(plain: string) {
   const ack = await _request('secure-storage:encrypt', { plain })
   return ack && ack.ok ? ack.encrypted : null
 }
@@ -70,7 +72,7 @@ async function encryptForStorage(plain) {
 /**
  * Decrypt a base64-encoded ciphertext. Returns plaintext, or null on failure/timeout.
  */
-async function decryptFromStorage(encryptedBase64) {
+async function decryptFromStorage(encryptedBase64: string) {
   const ack = await _request('secure-storage:decrypt', { encryptedBase64 })
   return ack && ack.ok ? ack.plain : null
 }

@@ -1,10 +1,13 @@
 import { describe, it, expect, vi } from 'vitest'
-import { createIpcMomai } from '../worker-utils'
+// @ts-expect-error -- legacy CommonJS module uses module.exports, not ES exports
+import utils from '../worker-utils'
+
+const { createIpcMomai } = utils as any
 
 function loopbackTransport() {
-  const listeners = []
+  const listeners: Array<(msg: any) => void> = []
   let seq = 0
-  const send = vi.fn((msg) => {
+  const send = vi.fn((msg: any) => {
     if (msg.type !== 'storage-request') return
     const id = (msg.requestId || `r${seq++}`).toString()
     queueMicrotask(() => {
@@ -13,7 +16,7 @@ function loopbackTransport() {
       }
     })
   })
-  const onResponse = (fn) => {
+  const onResponse = (fn: (msg: any) => void) => {
     listeners.push(fn)
   }
   return { send, onResponse }
@@ -31,8 +34,8 @@ describe('createIpcMomai', () => {
   })
 
   it('rejects with the host error code', async () => {
-    const listeners = []
-    const send = vi.fn((msg) => {
+    const listeners: Array<(msg: any) => void> = []
+    const send = vi.fn((msg: any) => {
       queueMicrotask(() => {
         for (const fn of listeners) {
           fn({
@@ -43,8 +46,8 @@ describe('createIpcMomai', () => {
         }
       })
     })
-    const momai = createIpcMomai({ send, onResponse: (fn) => listeners.push(fn), storageDir: '/d' })
-    const failure = await momai.collections.insert('other', {}).catch((err) => err)
+    const momai = createIpcMomai({ send, onResponse: (fn: (msg: any) => void) => listeners.push(fn), storageDir: '/d' })
+    const failure = await momai.collections.insert('other', {}).catch((err: any) => err)
     expect(failure.code).toBe('permission_denied')
   })
 

@@ -18,7 +18,7 @@ function loadStored(): string[] {
 
 function clearSidebarBadge(): void {
   try {
-    ;(sdk as any)?.badge?.clear?.(EXTENSION_ID)
+    sdk.badge?.clear?.(EXTENSION_ID)
   } catch {}
 }
 

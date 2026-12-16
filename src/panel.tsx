@@ -15,14 +15,16 @@ const FallbackInput = (props: any) => {
   const { autocompleteOptions, containerClassName, ghostClassName, onSuggestionAccept, enableHistoryNav, recordOnEnter, ...rest } = props
   return <input {...rest} />
 }
-const AutoInput = (sdk as any)?.AutocompleteInput || FallbackInput
+const AutoInput = sdk.AutocompleteInput || FallbackInput
 class FallbackHistoryStore {
   constructor(public namespace: string, public maxEntries = 500) { }
   load() { return [] }
   save() { }
 }
-const ScopedHistoryStore = (sdk as any)?.ScopedHistoryStore || FallbackHistoryStore
-import { useExtensionEvents } from './hooks/useExtensionEvents'
+type PanelHistoryStore = { save: (item: unknown, metadata?: Record<string, unknown>) => void }
+const ScopedHistoryStore: new (namespace: string, maxEntries?: number) => PanelHistoryStore =
+  sdk.ScopedHistoryStore || FallbackHistoryStore
+import { useExtensionEvents, type ExtensionEvent, type ExtensionEventData } from './hooks/useExtensionEvents'
 import { isSameChat } from './utils/chatJid'
 import { useI18n } from './hooks/useI18n'
 import { getChatBubbleClasses, getChatBubbleStyle, getChatBubbleTimeClasses } from './utils/chatBubble'
@@ -34,6 +36,7 @@ import { useWindowDrag } from './utils/windowDrag'
 import ContextMenu from './components/ContextMenu'
 import MediaPicker from './components/MediaPicker'
 import { QuotedMessage } from './components/QuotedMessage'
+import type { QuotedMessageInfo } from './utils/quoteDisplay'
 import { copyTextToClipboard } from './utils/clipboard'
 import { getApiBaseUrl } from './utils/apiBase'
 import ReactionPicker from './components/ReactionPicker'
@@ -600,7 +603,7 @@ function useOpenDocument() {
   return { openDocument, openingFile, docError }
 }
 
-type HistoryLine = {
+export type HistoryLine = {
   id?: string
   direction: 'incoming' | 'outgoing'
   text: string
@@ -616,22 +619,9 @@ type HistoryLine = {
   video?: string
   gif?: string
   isGif?: boolean
+  stanzaId?: string
   reactions?: { text: string; fromMe?: boolean }[]
-  quoted?: {
-    id?: string
-    text?: string
-    from?: string
-    senderJid?: string
-    timestamp?: number
-    image?: string
-    video?: string
-    audio?: string
-    document?: string
-    documentName?: string
-    sticker?: string
-    gif?: string
-    isGif?: boolean
-  }
+  quoted?: QuotedMessageInfo | null
 }
 
 type Participant = {
@@ -1108,7 +1098,53 @@ function ContactAvatar({
   )
 }
 
-export default function WhatsAppNotificationCard({ data }: { data: any }) {
+interface WhatsAppNotificationData {
+  isHistoryOverlay?: boolean
+  senderName?: string
+  contact?: string
+  from?: string
+  message?: string
+  text?: string
+  conversationHistory?: HistoryLine[]
+  image?: string
+  sticker?: string
+  document?: string
+  documentName?: string
+  audio?: string
+  video?: string
+  gif?: string
+  isGif?: boolean
+  id?: string | null
+  stanzaId?: string
+  timestamp?: number
+  senderJid?: string
+  quoted?: unknown
+  contactJid?: string
+  jid?: string
+  conversationJid?: string
+  replyJid?: string
+  lid?: string
+  altJids?: string[]
+  contactAvatar?: string | null
+  quickReplies?: string[]
+  isGroup?: boolean
+  groupName?: string
+  isStatus?: boolean
+  isAdminsOnly?: boolean
+  onClose?: () => void
+  initialDraft?: string
+  statusContext?: Record<string, unknown> | null
+  [key: string]: unknown
+}
+
+interface WhatsAppReconnectCardData {
+  onClose?: () => void
+  qr?: string | { code?: string; qr?: string } | null
+  status?: string
+  [key: string]: unknown
+}
+
+export default function WhatsAppNotificationCard({ data }: { data: WhatsAppNotificationData }) {
   const { locale, t } = useI18n()
   const isHistoryOverlay = Boolean(data?.isHistoryOverlay)
   const senderName = data?.senderName
@@ -1253,7 +1289,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
+            'X-Session-Token': window.api?.getSessionToken?.() || ''
           },
           body: JSON.stringify({
             toolName: 'get_conversation',
@@ -1381,11 +1417,6 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   })
 
   const [inputContextMenu, setInputContextMenu] = useState<{ x: number; y: number } | null>(null)
-  const [participantContextMenu, setParticipantContextMenu] = useState<{
-    x: number
-    y: number
-    participant: Participant
-  } | null>(null)
   const [messageContextMenu, setMessageContextMenu] = useState<{
     x: number
     y: number
@@ -1439,7 +1470,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
-                'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
+                'X-Session-Token': window.api?.getSessionToken?.() || ''
               },
               body: JSON.stringify({
                 toolName: 'send_reaction',
@@ -1527,7 +1558,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   )
 
   const [toastMessage, setToastMessage] = useState<string | null>(null)
-  const toastTimeoutRef = useRef<any>(null)
+  const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg)
     if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current)
@@ -1608,7 +1639,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
-              'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
+              'X-Session-Token': window.api?.getSessionToken?.() || ''
             },
             body: JSON.stringify({
               toolName: 'delete_chat_messages',
@@ -1680,7 +1711,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   const handleInputContextMenu = useCallback((e: React.MouseEvent) => {
     const isDesktop =
       typeof window !== 'undefined' &&
-      Boolean((window as any).momaiAPI && !(window as any).momaiAPI?.isWeb?.())
+      Boolean(window.momaiAPI && !window.momaiAPI?.isWeb?.())
     if (isDesktop) {
       return
     }
@@ -1726,17 +1757,17 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
     // custom "Colar" menu item always throws DOMException while Ctrl+V
     // (trusted paste event with clipboardData) keeps working.
     try {
-      const sdkRead = (sdk as any)?.clipboard?.read
-      const apiRead =
-        (window as any)?.api?.readClipboard || (window as any)?.momaiAPI?.readClipboard
-      if (typeof sdkRead === 'function' || typeof apiRead === 'function') {
-        const result = await (typeof sdkRead === 'function'
-          ? (sdk as any).clipboard.read()
-          : (window as any)?.api?.readClipboard?.() ??
-          (window as any)?.momaiAPI?.readClipboard?.())
+      const sdkClipboard = sdk.clipboard
+      const apiRead = window.api?.readClipboard || window.momaiAPI?.readClipboard
+      if (sdkClipboard?.read || typeof apiRead === 'function') {
+        const result = await (sdkClipboard?.read
+          ? sdkClipboard.read()
+          : window.api?.readClipboard?.() ??
+          window.momaiAPI?.readClipboard?.())
         if (result?.ok) {
-          if (result.type === 'image' && result.dataUrl) {
-            setPastedImages((prev) => [...prev, result.dataUrl as string])
+          const dataUrl = result.dataUrl
+          if (result.type === 'image' && dataUrl) {
+            setPastedImages((prev) => [...prev, dataUrl])
             setSendError('')
             inputRef.current?.focus()
             return
@@ -1908,7 +1939,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
+          'X-Session-Token': window.api?.getSessionToken?.() || ''
         },
         body: JSON.stringify({
           toolName: 'get_group_participants',
@@ -2060,7 +2091,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
+          'X-Session-Token': window.api?.getSessionToken?.() || ''
         },
         body: JSON.stringify({
           toolName: 'mark_conversation_read',
@@ -2118,7 +2149,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
+            'X-Session-Token': window.api?.getSessionToken?.() || ''
           },
           // keepalive: o `closed` precisa sair mesmo quando a janela fecha no
           // mesmo instante (unmount/pagehide), senão o worker segue achando
@@ -2147,8 +2178,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   useEffect(() => {
     const el = cardRef.current
     const setSize =
-      (window as any).momaiAPI?.setOverlaySize ||
-      (window as any).api?.setOverlaySize
+      window.momaiAPI?.setOverlaySize ||
+      window.api?.setOverlaySize
     if (!el || typeof setSize !== 'function') return
 
     const CARD_BASE_WIDTH = showHistoryView ? 560 : 320
@@ -2180,7 +2211,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   }, [])
 
   const isEventForCurrentChat = useCallback(
-    (eventData: any): boolean => {
+    (eventData: ExtensionEventData | null | undefined): boolean => {
       if (!eventData || typeof eventData !== 'object') return false
 
       const chatJids = [
@@ -2259,7 +2290,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   )
 
   useExtensionEvents({
-    onEvent: (event: any) => {
+    onEvent: (event: ExtensionEvent) => {
       // O bridge `momai:events` entrega `{ eventType, data }` (ver page.tsx e
       // widgets). Versões antigas do painel liam `event.type`, o que fazia o
       // overlay aberto nunca receber mensagens novas. Aceita ambos.
@@ -2292,7 +2323,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
         if (eventContactJid && !isSameChat(String(eventContactJid), contactJid)) return
 
         const status = event.data?.status
-        if (status) setVoiceStatus(status)
+        if (status) setVoiceStatus(status as 'idle' | 'listening' | 'detected' | 'complete' | 'error' | 'timeout')
 
         if (status === 'complete' && event.data?.text) {
           setCustomText(event.data.text)
@@ -2359,7 +2390,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
           setLocalHistory((prev) =>
             prev.map((line) => {
               const lineId = line.id ? String(line.id).trim() : ''
-              const stanzaId = (line as any).stanzaId ? String((line as any).stanzaId).trim() : ''
+              const stanzaId = line.stanzaId ? String(line.stanzaId).trim() : ''
               const matches =
                 (lineId && (lineId === strTargetId || lineId.endsWith(strTargetId) || strTargetId.endsWith(lineId))) ||
                 (stanzaId && (stanzaId === strTargetId || stanzaId.endsWith(strTargetId) || strTargetId.endsWith(stanzaId)))
@@ -2471,7 +2502,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
+            'X-Session-Token': window.api?.getSessionToken?.() || ''
           },
           body: JSON.stringify({
             toolName: 'send_message',
@@ -2597,7 +2628,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
+          'X-Session-Token': window.api?.getSessionToken?.() || ''
         },
         body: JSON.stringify({
           toolName: 'get_stickers',
@@ -2633,7 +2664,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
+            'X-Session-Token': window.api?.getSessionToken?.() || ''
           },
           body: JSON.stringify({
             toolName: 'send_message',
@@ -2692,7 +2723,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
+            'X-Session-Token': window.api?.getSessionToken?.() || ''
           },
           body: JSON.stringify({
             toolName: 'send_message',
@@ -3802,7 +3833,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                               opening={openingFile === data.document}
                               onOpen={() => {
                                 notifyConversationRead()
-                                openDocument(data.document, data.documentName || data.document)
+                                openDocument(data.document!, data.documentName || data.document!)
                               }}
                             />
                           ) : null}
@@ -4741,9 +4772,9 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                   messageContextMenu.message.documentName ||
                   ''
                 if (textToShare) {
-                  const sdkAny = sdk as any
-                  if (sdkAny?.share?.open) {
-                    void sdkAny.share.open({ text: textToShare })
+                  const share = sdk.share
+                  if (share?.open) {
+                    void share.open({ text: textToShare })
                   } else if (typeof window !== 'undefined') {
                     window.dispatchEvent(
                       new CustomEvent('momai:share-open', {
@@ -4929,27 +4960,6 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
         />
       )}
 
-      {participantContextMenu && (
-        <ContextMenu
-          x={participantContextMenu.x}
-          y={participantContextMenu.y}
-          items={[
-            {
-              id: 'direct-message',
-              label: 'Enviar mensagem direta',
-              icon: (
-                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                </svg>
-              ),
-              onClick: () => handleSelectParticipant(participantContextMenu.participant)
-            }
-          ]}
-          onClose={() => setParticipantContextMenu(null)}
-          minWidth={170}
-        />
-      )}
-
       {deleteConfirmTarget && (
         <div
           className="fixed inset-0 flex items-center justify-center z-50 p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-150"
@@ -5013,7 +5023,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   )
 }
 
-export function WhatsAppReconnectCard({ data }: { data: any }) {
+export function WhatsAppReconnectCard({ data }: { data: WhatsAppReconnectCardData }) {
   const { t } = useI18n()
   const onClose = data?.onClose || (() => { })
   const qr = data?.qr

@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+// @ts-expect-error -- legacy CommonJS module uses module.exports, not ES exports
 import utils from '../worker-utils'
 
 const {
@@ -80,7 +81,7 @@ describe('withTimeout', () => {
       await expect(withTimeout(slow, 30, 'too slow')).rejects.toThrow('too slow')
     } finally {
       await new Promise((r) => setTimeout(r, 40))
-      rejectLate?.(new Error('late rejection'))
+      ;(rejectLate as ((e: Error) => void) | null)?.(new Error('late rejection'))
       await new Promise((r) => setTimeout(r, 40))
       process.removeListener('unhandledRejection', handler)
     }

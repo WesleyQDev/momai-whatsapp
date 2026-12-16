@@ -14,13 +14,13 @@ const { secureWriteFileSync } = require('./fs-permissions.ts')
 
 const AUTH_VAULT_FILE = 'auth-vault.enc'
 
-function _plainCredsPath(baseAuth) {
+function _plainCredsPath(baseAuth: string) {
   return path.join(baseAuth, 'creds.json')
 }
-function _encCredsPath(baseAuth) {
+function _encCredsPath(baseAuth: string) {
   return path.join(baseAuth, 'creds.json.enc')
 }
-function _vaultPath(baseAuth) {
+function _vaultPath(baseAuth: string) {
   return path.join(baseAuth, AUTH_VAULT_FILE)
 }
 
@@ -28,7 +28,7 @@ function _vaultPath(baseAuth) {
  * File names never included in the auth vault: the legacy creds backup and the
  * vault itself. `worker.lock` is not `.json` and is naturally skipped.
  */
-function _isVaultableName(name) {
+function _isVaultableName(name: string) {
   return name.endsWith('.json') && name !== 'creds.json.enc' && name !== AUTH_VAULT_FILE
 }
 
@@ -37,7 +37,7 @@ function _isVaultableName(name) {
  * Tests inject a mock bridge; production code uses the default export
  * (which is pre-bound to the real bridge).
  */
-function createMigration(bridge) {
+function createMigration(bridge: { encryptForStorage: (plain: string) => Promise<string | null>; decryptFromStorage: (encryptedBase64: string) => Promise<string | null> }) {
   return {
     /**
      * One-time migration: encrypt any legacy `creds.json` to `creds.json.enc` as a
@@ -52,7 +52,7 @@ function createMigration(bridge) {
      *
      * Returns true when a (re-)encryption was performed, false otherwise.
      */
-    async migratePlainCredsToEncrypted(baseAuth) {
+    async migratePlainCredsToEncrypted(baseAuth: string) {
       const plainCreds = _plainCredsPath(baseAuth)
       const encCreds = _encCredsPath(baseAuth)
       if (fs.existsSync(plainCreds)) {
@@ -93,7 +93,7 @@ function createMigration(bridge) {
      * It is the only copy of the session; deleting it forces a fresh QR scan on
      * every startup, which looks like device-churn abuse and risks a WhatsApp ban.
      */
-    async decryptCredsForBaileys(baseAuth) {
+    async decryptCredsForBaileys(baseAuth: string) {
       const encCreds = _encCredsPath(baseAuth)
       const plainCreds = _plainCredsPath(baseAuth)
       if (fs.existsSync(encCreds) && !fs.existsSync(plainCreds)) {
@@ -118,7 +118,7 @@ function createMigration(bridge) {
      * depend on safeStorage being available later.
      * Returns true when a re-encryption happened, false otherwise.
      */
-    async reEncryptCredsAfterBaileys(baseAuth) {
+    async reEncryptCredsAfterBaileys(baseAuth: string) {
       const plainCreds = _plainCredsPath(baseAuth)
       const encCreds = _encCredsPath(baseAuth)
       if (fs.existsSync(plainCreds)) {
@@ -142,7 +142,7 @@ function createMigration(bridge) {
      * usable WhatsApp session at rest (item 1). A crash simply leaves the plain
      * files as before — no regression.
      */
-    async vaultAuthDir(baseAuth, { deletePlain = false } = {}) {
+    async vaultAuthDir(baseAuth: string, { deletePlain = false } = {}) {
       if (typeof baseAuth !== 'string' || !baseAuth || !fs.existsSync(baseAuth)) return false
       const shouldDelete = Boolean(deletePlain)
       let names = []
@@ -173,7 +173,7 @@ function createMigration(bridge) {
         secureWriteFileSync(tmpPath, Buffer.from(encrypted, 'base64'))
         if (fs.existsSync(encPath)) fs.unlinkSync(encPath)
         fs.renameSync(tmpPath, encPath)
-      } catch (err) {
+      } catch (err: any) {
         try {
           fs.unlinkSync(tmpPath)
         } catch {}
@@ -195,7 +195,7 @@ function createMigration(bridge) {
      * (i.e., the last shutdown was clean). Existing files are never overwritten;
      * on failure the vault is kept untouched so the session is not lost.
      */
-    async restoreAuthVault(baseAuth) {
+    async restoreAuthVault(baseAuth: string) {
       const encPath = _vaultPath(baseAuth)
       if (!fs.existsSync(encPath)) {
         return { restored: 0, encryptedPresent: false, failed: false }
@@ -223,7 +223,7 @@ function createMigration(bridge) {
         }
         console.log(`[whatsapp] restored ${restored} auth file(s) from encrypted vault`)
         return { restored, encryptedPresent: true, failed: false }
-      } catch (err) {
+      } catch (err: any) {
         console.warn(
           '[whatsapp] failed to restore auth vault:',
           err && err.message ? err.message : err

@@ -37,12 +37,12 @@ function isAnyHistoryOverlayOpen() {
   return _isHistoryOverlayOpen(historyOverlayPresence, Date.now(), _HISTORY_OVERLAY_PRESENCE_TTL_MS)
 }
 
-let makeWASocket,
-  useMultiFileAuthState,
-  DisconnectReason,
-  fetchLatestBaileysVersion,
-  makeCacheableSignalKeyStore,
-  pino
+let makeWASocket: any,
+  useMultiFileAuthState: any,
+  DisconnectReason: any,
+  fetchLatestBaileysVersion: any,
+  makeCacheableSignalKeyStore: any,
+  pino: any
 let baileysLoaded = false
 function loadBaileys() {
   if (baileysLoaded) return
@@ -58,12 +58,12 @@ function loadBaileys() {
       baileys.makeCacheableSignalKeyStore || baileys.default?.makeCacheableSignalKeyStore
     try {
       pino = require('pino')
-    } catch (e) { }
+    } catch (e: any) { }
     baileysLoaded = true
-    process.send({ type: 'log', message: `Baileys loaded successfully in ${Date.now() - start}ms (lazy)` })
-  } catch (err) {
+    process.send?.({ type: 'log', message: `Baileys loaded successfully in ${Date.now() - start}ms (lazy)` })
+  } catch (err: any) {
     try {
-      process.send({ type: 'log', message: `Baileys load error: ${err.message}` })
+      process.send?.({ type: 'log', message: `Baileys load error: ${err.message}` })
     } catch { }
     process.exit(1)
   }
@@ -171,7 +171,7 @@ let safeStorageAvailable = true
 
 // Wrappers that track whether safeStorage is available. If encryption ever fails,
 // we skip it entirely to avoid losing the session on every startup.
-async function migratePlainCredsToEncrypted(baseAuth) {
+async function migratePlainCredsToEncrypted(baseAuth: any) {
   if (!safeStorageAvailable) return false
   const result = await _migratePlainCredsToEncrypted(baseAuth)
   if (!result) {
@@ -187,7 +187,7 @@ async function migratePlainCredsToEncrypted(baseAuth) {
   return result
 }
 
-async function decryptCredsForBaileys(baseAuth) {
+async function decryptCredsForBaileys(baseAuth: any) {
   if (!safeStorageAvailable) return false
   const result = await _decryptCredsForBaileys(baseAuth)
   if (!result) {
@@ -202,7 +202,7 @@ async function decryptCredsForBaileys(baseAuth) {
   return result
 }
 
-async function reEncryptCredsAfterBaileys(baseAuth) {
+async function reEncryptCredsAfterBaileys(baseAuth: any) {
   if (!safeStorageAvailable) return false
   const result = await _reEncryptCredsAfterBaileys(baseAuth)
   if (!result) {
@@ -213,7 +213,7 @@ async function reEncryptCredsAfterBaileys(baseAuth) {
 
 // Auth vault (item 1): all auth files encrypted at rest on clean shutdown and
 // restored on startup. Wrappers keep the safeStorage availability flag honest.
-async function vaultAuthDir(baseAuth, opts = {}) {
+async function vaultAuthDir(baseAuth: any, opts: any = {}) {
   if (!safeStorageAvailable) return false
   try {
     return await _vaultAuthDir(baseAuth, opts)
@@ -223,7 +223,7 @@ async function vaultAuthDir(baseAuth, opts = {}) {
   }
 }
 
-async function restoreAuthVault(baseAuth) {
+async function restoreAuthVault(baseAuth: any) {
   if (!safeStorageAvailable) {
     return { restored: 0, encryptedPresent: false, failed: false }
   }
@@ -238,14 +238,14 @@ async function restoreAuthVault(baseAuth) {
 }
 
 // Crash protection — log instead of exiting on unhandled errors
-process.on('uncaughtException', (err) => {
+process.on('uncaughtException', (err: any) => {
   try {
-    process.send({ type: 'log', message: `UNCAUGHT: ${err.message}` })
+    process.send?.({ type: 'log', message: `UNCAUGHT: ${err.message}` })
   } catch { }
 })
-process.on('unhandledRejection', (err) => {
+process.on('unhandledRejection', (err: any) => {
   try {
-    process.send({ type: 'log', message: `UNHANDLED: ${(err && err.message) || err}` })
+    process.send?.({ type: 'log', message: `UNHANDLED: ${(err && err.message) || err}` })
   } catch { }
 })
 
@@ -265,7 +265,7 @@ const notifiedMessageIds = new Set()
  * append, or the echo of our own send) is never tracked or emitted twice.
  * Own sends are registered right after `sock.sendMessage` resolves.
  */
-function markMessageNotified(messageId) {
+function markMessageNotified(messageId: any) {
   const id = messageId ? String(messageId) : null
   if (!id) return
   notifiedMessageIds.add(id)
@@ -290,7 +290,7 @@ let deletedConversations: Record<string, number> = {}
 // cobrem divergência de formato de JID (@lid vs @s.whatsapp.net) entre o
 // momento do delete e o reload. Mapa nome -> deletedAt (segundos).
 let deletedConversationNames: Record<string, number> = {}
-function _normalizeConversationName(str) {
+function _normalizeConversationName(str: any) {
   return String(str || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -325,12 +325,12 @@ async function loadDeletedConversationNames() {
 async function saveDeletedConversationNames() {
   try {
     await momai.storage.set(_getDeletedConversationNamesKey(), deletedConversationNames)
-  } catch (e) {
+  } catch (e: any) {
     momai.log(`saveDeletedConversationNames: ${e?.message || e}`)
   }
 }
 /** True se algum dos nomes (from/groupName/etc) foi apagado e a msg é anterior ao delete. */
-function isNameDeleted(names, timestampSec = 0) {
+function isNameDeleted(names: any, timestampSec: any = 0) {
   const ts = Number(timestampSec) || 0
   const list = Array.isArray(names) ? names : [names]
   for (const n of list) {
@@ -358,44 +358,44 @@ const _storageBase =
 // shape as the pool bridge, executed by the parent process against the
 // extension's SQLite database. Replaces the former self-contained JSON files.
 const { createIpcMomai: _createIpcMomai } = require('./worker-utils.ts')
-let _storageResponseListener = null
+let _storageResponseListener: ((msg: any) => void) | null = null
 const _ipcMomai = _createIpcMomai({
-  send: (msg) => {
+  send: (msg: any) => {
     try {
       if (typeof process.send === 'function' && process.connected !== false) {
         process.send(msg)
       }
     } catch { }
   },
-  onResponse: (fn) => {
+  onResponse: (fn: any) => {
     _storageResponseListener = fn
   },
   storageDir: _storageBase,
-  log: (msg) => {
+  log: (msg: any) => {
     try {
       if (typeof process.send === 'function' && process.connected !== false) {
-        process.send({ type: 'log', message: String(msg) })
+        process.send?.({ type: 'log', message: String(msg) })
       }
     } catch { }
   }
 })
 
 const momai = {
-  log: (msg) => {
+  log: (msg: any) => {
     try {
       if (typeof process.send === 'function' && process.connected !== false) {
-        process.send({ type: 'log', message: String(msg) })
+        process.send?.({ type: 'log', message: String(msg) })
       }
     } catch { }
   },
-  sendEvent: (eventType, data) => {
+  sendEvent: (eventType: any, data: any) => {
     try {
       if (typeof process.send === 'function' && process.connected !== false) {
         process.send({ type: 'event', eventType: String(eventType), data })
       }
     } catch { }
   },
-  sendStructuredResponse: (data) => {
+  sendStructuredResponse: (data: any) => {
     try {
       if (typeof process.send === 'function' && process.connected !== false) {
         process.send({ type: 'structured_response', data })
@@ -419,11 +419,11 @@ async function getActionsConfig() {
   }
 }
 
-async function saveActionsConfig(actions) {
+async function saveActionsConfig(actions: any) {
   await momai.storage.set(ACTIONS_KEY, Array.isArray(actions) ? actions : [])
 }
 
-function _normalize(str) {
+function _normalize(str: any) {
   return String(str || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -433,17 +433,17 @@ function _normalize(str) {
 
 const WHEN_KEYS = ['contact', 'groupName', 'isGroup', 'startsWith', 'endsWith', 'contains']
 
-function _toBool(v) {
+function _toBool(v: any) {
   if (v === true || v === false) return v
   if (v === 'true') return true
   if (v === 'false') return false
   return undefined
 }
 
-function _hasWhen(action) {
+function _hasWhen(action: any) {
   const when = action && action.when
   if (!when || typeof when !== 'object') return false
-  return WHEN_KEYS.some((k) => {
+  return WHEN_KEYS.some((k: any) => {
     if (k === 'isGroup') return _toBool(when[k]) !== undefined
     const v = when[k]
     return typeof v === 'string' && v.trim().length > 0
@@ -458,7 +458,7 @@ function _hasWhen(action) {
  * Empty/absent fields mean "any". The action only runs when the incoming
  * message matches every filled trigger (AND).
  */
-function actionMatchesEvent(action, data) {
+function actionMatchesEvent(action: any, data: any) {
   if (!action || typeof action !== 'object') return false
   if (!_hasWhen(action)) return true
   const when = action.when
@@ -505,19 +505,19 @@ class MessageRetryCache {
   constructor() {
     this.store = new Map()
   }
-  get(key) {
+  get(key: any) {
     return this.store.get(key)
   }
-  set(key, value) {
+  set(key: any, value: any) {
     this.store.set(key, value)
   }
-  del(key) {
+  del(key: any) {
     this.store.delete(key)
   }
-  delete(key) {
+  delete(key: any) {
     this.del(key)
   }
-  has(key) {
+  has(key: any) {
     return this.store.has(key)
   }
 }
@@ -533,11 +533,11 @@ const selfLidFailureTracker = createDecryptFailureTracker({ threshold: 3, maxEnt
 const selfLidRepairBudget = createRepairBudget({ max: 2, windowMs: 60 * 60 * 1000 })
 const selfLidRepairWarned = new Set()
 
-function isPidRunning(pid) {
+function isPidRunning(pid: any) {
   try {
     process.kill(pid, 0)
     return true
-  } catch (e) {
+  } catch (e: any) {
     return e.code === 'EPERM'
   }
 }
@@ -581,7 +581,7 @@ async function acquireLock() {
               momai.log(
                 `[whatsapp] Another instance is running (${content}); retrying lock (${attempt}/${MAX_ATTEMPTS - 1})...`
               )
-              await new Promise((r) => setTimeout(r, 1000))
+              await new Promise((r: any) => setTimeout(r, 1000))
               continue
             }
             momai.log(
@@ -646,12 +646,12 @@ async function loadMessageCaches() {
     momai.log(
       `[whatsapp] Loaded cached messages: sent=${sentMessagesCache.size}, store=${messageStore.size}`
     )
-  } catch (err) {
+  } catch (err: any) {
     momai.log(`[whatsapp] Failed to load message caches: ${err.message}`)
   }
 }
 
-let saveCacheTimer = null
+let saveCacheTimer: ReturnType<typeof setTimeout> | null = null
 const CACHE_TRIM_TARGET = 1000
 const CACHE_TRIM_TARGET_ON_QUOTA = 300
 let cacheQuotaWarnedAt = 0
@@ -661,12 +661,12 @@ function queueSaveMessageCaches() {
     saveCacheTimer = null
     try {
       await _persistMessageCaches()
-    } catch (err) {
+    } catch (err: any) {
       // Quota (5MB): encolhe os caches e tenta uma vez antes de reclamar.
       _trimMessageCaches(CACHE_TRIM_TARGET_ON_QUOTA)
       try {
         await _persistMessageCaches()
-      } catch (err2) {
+      } catch (err2: any) {
         const now = Date.now()
         if (now - cacheQuotaWarnedAt > 60000) {
           cacheQuotaWarnedAt = now
@@ -686,7 +686,7 @@ async function _persistMessageCaches() {
 
 const SESSION_REPAIR_COOLDOWN_MS = 300000 // 5 minutes
 
-async function repairSession(jid) {
+async function repairSession(jid: any) {
   if (!jid) return
   // Contact LID sessions are owned by WhatsApp's multi-device protocol and must
   // never be cleared here: that destroys the multi-device state and causes
@@ -713,7 +713,7 @@ async function repairSession(jid) {
   await forceClearSession(jid)
 }
 
-function getAltJid(jid) {
+function getAltJid(jid: any) {
   if (!jid || typeof jid !== 'string' || !jid.endsWith('@s.whatsapp.net')) return null
   const digits = normalizeJidUser(jid)
   if (digits.startsWith('55') && digits.length === 13 && digits[4] === '9') {
@@ -726,7 +726,7 @@ function getAltJid(jid) {
   return null
 }
 
-function getSessionFiles(authDir, jid) {
+function getSessionFiles(authDir: any, jid: any) {
   if (!jid || !fsSync.existsSync(authDir)) return []
   const digits = normalizeJidUser(jid)
   if (!digits) return []
@@ -769,7 +769,7 @@ function getSessionFiles(authDir, jid) {
  * ressincronização). `keys.set({ session: { jid: null } })` remove os arquivos
  * com o lock do próprio Baileys (removeData).
  */
-async function forceClearSession(jid) {
+async function forceClearSession(jid: any) {
   if (!jid) return
 
   const authDir = path.join(momai.storage.storageDir, 'baileys-auth')
@@ -782,7 +782,7 @@ async function forceClearSession(jid) {
     try {
       const keysToNull: Record<string, null> = buildSessionClearKeys(
         jid,
-        sessionFiles.map((file) => path.basename(file)),
+        sessionFiles.map((file: any) => path.basename(file)),
         alt
       ) as Record<string, null>
 
@@ -824,7 +824,7 @@ function getSelfLidUser() {
  * LID case the extension repairs: contact LIDs are owned by WhatsApp's
  * multi-device protocol and must never be cleared here (v0.12.0 regression).
  */
-async function repairSelfLidSession(reason) {
+async function repairSelfLidSession(reason: any) {
   const lidUser = getSelfLidUser()
   if (!lidUser) return
   const cooldownKey = `self-lid:${lidUser}`
@@ -847,7 +847,7 @@ async function repairSelfLidSession(reason) {
   await forceClearSession(`${lidUser}@lid`)
 }
 
-function handleLogEvent(obj, msgStr = '') {
+function handleLogEvent(obj: any, msgStr: any = '') {
   const detail = obj?.err?.message || obj?.error || ''
   const key = obj?.key || {}
 
@@ -860,7 +860,7 @@ function handleLogEvent(obj, msgStr = '') {
   if (selfLidJid) {
     const messageId = key.id ? String(key.id) : 'unknown'
     if (selfLidFailureTracker.record(messageId)) {
-      repairSelfLidSession('own message decrypt failure').catch((e) => {
+      repairSelfLidSession('own message decrypt failure').catch((e: any) => {
         momai.log(`[whatsapp] Error repairing own LID session: ${e.message}`)
       })
     }
@@ -878,7 +878,7 @@ function handleLogEvent(obj, msgStr = '') {
     const now = Date.now()
     const lastReset = lastSessionReset.get(jid) || 0
     if (now - lastReset >= SESSION_REPAIR_COOLDOWN_MS) {
-      repairSession(jid).catch((e) => {
+      repairSession(jid).catch((e: any) => {
         momai.log(`[whatsapp] Error repairing session for ${jid}: ${e.message}`)
       })
     }
@@ -896,7 +896,7 @@ let pendingGroupFetchPromise: Promise<void> | null = null
 
 let sock: any = null
 let preventAutoReconnect = false
-let reconnectTimer = null
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 let isConnecting = false
 
 // Reconnect backoff: rapid reconnect loops look abusive to WhatsApp and can get
@@ -918,7 +918,7 @@ function resetReconnectBackoff() {
 // `Connection closed (statusCode=...)` line below still logs every attempt.
 let lastStreamErrorAt = 0
 const STREAM_ERROR_THROTTLE_MS = 60000
-function _shouldLogStreamError(msgText) {
+function _shouldLogStreamError(msgText: any) {
   if (!/stream errored out/i.test(String(msgText || ''))) return true
   const now = Date.now()
   if (now - lastStreamErrorAt < STREAM_ERROR_THROTTLE_MS) return false
@@ -930,7 +930,7 @@ function _shouldLogStreamError(msgText) {
 // so identical decryption failure errors for the same JID are throttled to one log line per 2 minutes.
 const lastDecryptErrorLog = new Map<string, number>()
 const DECRYPT_ERROR_THROTTLE_MS = 120000
-function _shouldLogDecryptError(msgText, detail, jid) {
+function _shouldLogDecryptError(msgText: any, detail: any, jid: any) {
   const combined = String(msgText || '') + ' ' + String(detail || '')
   if (!isDecryptFailureDetail(combined)) return true
   const key = String(jid || 'unknown')
@@ -946,8 +946,8 @@ function _shouldLogDecryptError(msgText, detail, jid) {
 // unrelated errors; the canonical line still comes from `[Baileys:ERROR]`.
 const _originalConsoleError = console.error.bind(console)
 let _lastLibsignalDecryptErrorAt = 0
-console.error = (...args) => {
-  const text = args.map((arg) => (typeof arg === 'string' ? arg : '')).join(' ')
+console.error = (...args: any) => {
+  const text = args.map((arg: any) => (typeof arg === 'string' ? arg : '')).join(' ')
   if (/Failed to decrypt message with any known session|Session error:.*Bad MAC/i.test(text)) {
     const now = Date.now()
     if (now - _lastLibsignalDecryptErrorAt < DECRYPT_ERROR_THROTTLE_MS) return
@@ -1017,7 +1017,7 @@ let waPrivacySettings: Record<string, any> = {}
 // "Nome · Status" com a prévia da mídia, igual ao WhatsApp.
 const STATUS_MESSAGE_CACHE_MAX = 20
 const statusMessagesById = new Map()
-function _rememberStatusMessage(msg) {
+function _rememberStatusMessage(msg: any) {
   if (!msg || !msg.key || !msg.key.id) return
   statusMessagesById.set(String(msg.key.id), msg)
   while (statusMessagesById.size > STATUS_MESSAGE_CACHE_MAX) {
@@ -1032,7 +1032,7 @@ function _rememberStatusMessage(msg) {
 // janela, consultas de existência (onWhatsApp) podem devolver vazio para números
 // válidos — o envio não deve concluir "Número não registrado" nesse caso.
 let syncingContacts = false
-let syncingContactsTimer = null
+let syncingContactsTimer: ReturnType<typeof setTimeout> | null = null
 function _markSyncingContacts() {
   syncingContacts = true
   if (syncingContactsTimer) clearTimeout(syncingContactsTimer)
@@ -1048,7 +1048,7 @@ const QR_TTL_MS = 65000
 // call promptly (the host aborts calls at 120s; the card handles "pending" by
 // refreshing itself when the qr_code event arrives).
 const QR_CARD_WAIT_MS = 20000
-let qrWaiters = []
+let qrWaiters: Array<{ resolve: (qr: any) => void; timer: ReturnType<typeof setTimeout> }> = []
 
 let cachedBaileysVersion: any = null
 let cachedBaileysVersionAt = 0
@@ -1062,12 +1062,12 @@ function getInstalledBaileysVersion() {
     const pkg = require('@whiskeysockets/baileys/package.json')
     const parts = String(pkg.version || '')
       .split('.')
-      .map((n) => parseInt(n, 10))
-    if (parts.length >= 2 && parts.every((n) => Number.isFinite(n))) {
+      .map((n: any) => parseInt(n, 10))
+    if (parts.length >= 2 && parts.every((n: any) => Number.isFinite(n))) {
       installedBaileysVersion = [parts[0], parts[1], parts[2] ?? 0]
       return installedBaileysVersion
     }
-  } catch (e) {
+  } catch (e: any) {
     // package.json não resolvível (ex.: sandbox) — cai na constante abaixo
   }
   installedBaileysVersion = [6, 17, 16] // mesma versão da dependência no package.json
@@ -1087,7 +1087,7 @@ async function getBaileysVersion() {
     cachedBaileysVersion = version
     cachedBaileysVersionAt = Date.now()
     return version
-  } catch (err) {
+  } catch (err: any) {
     // fetchLatestBaileysVersion consulta a API do GitHub (api.github.com) para
     // pegar a última versão. Em redes com rate-limit/GitHub bloqueado isso
     // estoura o timeout de 10s e derrubava o connect() inteiro (QR nunca
@@ -1117,16 +1117,16 @@ function _qrExpiresInSeconds() {
  * `show_connection_qr` tool so the chat card can ship with a real QR whenever
  * the handshake cooperates.
  */
-function _waitForQr(timeoutMs = QR_CARD_WAIT_MS) {
+function _waitForQr(timeoutMs: any = QR_CARD_WAIT_MS) {
   if (_qrStillValid()) return Promise.resolve(lastQr)
-  return new Promise((resolve) => {
+  return new Promise((resolve: any) => {
     const wait = {
-      resolve: (qr) => {
+      resolve: (qr: any) => {
         clearTimeout(wait.timer)
         resolve(qr)
       },
       timer: setTimeout(() => {
-        qrWaiters = qrWaiters.filter((candidate) => candidate !== wait)
+        qrWaiters = qrWaiters.filter((candidate: any) => candidate !== wait)
         resolve(null)
       }, timeoutMs)
     }
@@ -1134,7 +1134,7 @@ function _waitForQr(timeoutMs = QR_CARD_WAIT_MS) {
   })
 }
 
-function _resolveQrWaiters(qr) {
+function _resolveQrWaiters(qr: any) {
   for (const wait of qrWaiters.splice(0)) {
     wait.resolve(qr)
   }
@@ -1150,7 +1150,7 @@ function _triggerConnectionForQr() {
   _clearReconnectTimer()
   preventAutoReconnect = false
   resetReconnectBackoff()
-  connect().catch((err) => momai.log(`qr connect failed: ${err.message}`))
+  connect().catch((err: any) => momai.log(`qr connect failed: ${err.message}`))
 }
 
 /**
@@ -1177,12 +1177,12 @@ function _connectionQrCardNow() {
 // migration in baileys-cred-migration.js picks up any remaining drift on the
 // next worker restart as a safety net.
 const RE_ENCRYPT_DEBOUNCE_MS = 1000
-let reEncryptDebounceTimer = null
+let reEncryptDebounceTimer: ReturnType<typeof setTimeout> | null = null
 function _scheduleReEncrypt() {
   if (reEncryptDebounceTimer) return
   reEncryptDebounceTimer = setTimeout(() => {
     reEncryptDebounceTimer = null
-    reEncryptCredsAfterBaileys(path.join(momai.storage.storageDir, 'baileys-auth')).catch((err) =>
+    reEncryptCredsAfterBaileys(path.join(momai.storage.storageDir, 'baileys-auth')).catch((err: any) =>
       momai.log(`debounced re-encrypt failed: ${err.message}`)
     )
   }, RE_ENCRYPT_DEBOUNCE_MS)
@@ -1232,7 +1232,7 @@ function _hasSavedSession() {
   }
 }
 
-function _emitQrCode(qr) {
+function _emitQrCode(qr: any) {
   const isSameQr = Boolean(lastQr && qr === lastQr)
   lastQr = qr
   // QR novo reseta o relógio; re-emissão do MESMO QR (ex.: request_qr com QR em
@@ -1245,13 +1245,13 @@ function _emitQrCode(qr) {
 }
 
 /** 0 = name starts with a letter (A–Z, including accented); 1 = digits, symbols, emoji, etc. */
-function _contactDisplayNameSortTier(displayName) {
+function _contactDisplayNameSortTier(displayName: any) {
   const trimmed = String(displayName || '').trim()
   if (!trimmed) return 1
   return /^\p{L}/u.test(trimmed) ? 0 : 1
 }
 
-function _compareContactsForList(a, b) {
+function _compareContactsForList(a: any, b: any) {
   if (a.hasName !== b.hasName) {
     return a.hasName ? -1 : 1
   }
@@ -1273,7 +1273,7 @@ function normalizeSearchText(str: any): string {
 }
 
 /** Shapes one contact row for list responses (server page or memory path). */
-function enrichContactRow(c, groupsOnly) {
+function enrichContactRow(c: any, groupsOnly: any) {
   const resolvedLabel = _resolveWaContactDisplayName(c, c.id)
   const phone = c?.phone || (c.id || '').split('@')[0]
   const jidDigits = (c.id || '').split('@')[0].replace(/\D/g, '')
@@ -1301,7 +1301,7 @@ function enrichContactRow(c, groupsOnly) {
 }
 
 /** Sort key stored per row so server-side pages arrive ordered. */
-function resolveContactSortKey(jid, contact) {
+function resolveContactSortKey(jid: any, contact: any) {
   const phone = contact?.phone || (jid || '').split('@')[0]
   const jidDigits = (jid || '').split('@')[0].replace(/\D/g, '')
   const phoneDigits = String(phone || '').replace(/\D/g, '')
@@ -1322,7 +1322,7 @@ function resolveContactSortKey(jid, contact) {
   return (label || jid || '').toLowerCase()
 }
 
-async function _fetchPaginatedWaEntries({ groupsOnly, search, page, perPage }) {
+async function _fetchPaginatedWaEntries({ groupsOnly, search, page, perPage }: any) {
   const rawQuery = String(search || '').trim()
   const qNorm = normalizeSearchText(rawQuery)
   const qDigits = rawQuery.replace(/\D/g, '')
@@ -1340,7 +1340,7 @@ async function _fetchPaginatedWaEntries({ groupsOnly, search, page, perPage }) {
         offset: (pageNum - 1) * perPageNum
       })
       if (server && Array.isArray(server.contacts)) {
-        const paginated = server.contacts.map((c) => enrichContactRow(c, Boolean(groupsOnly)))
+        const paginated = server.contacts.map((c: any) => enrichContactRow(c, Boolean(groupsOnly)))
         const totalPages = Math.max(1, Math.ceil(server.total / perPageNum))
         return {
           contacts: paginated,
@@ -1354,14 +1354,14 @@ async function _fetchPaginatedWaEntries({ groupsOnly, search, page, perPage }) {
     } catch { }
   }
 
-  let entries = Object.values<any>(waContacts).filter((c) =>
+  let entries = Object.values<any>(waContacts).filter((c: any) =>
     groupsOnly
       ? c.id && c.id.endsWith('@g.us')
       : c.id && !c.id.endsWith('@g.us') && !c.id.endsWith('@lid')
   )
 
   if (qNorm || qDigits) {
-    entries = entries.filter((c) => {
+    entries = entries.filter((c: any) => {
       const jid = String(c.id || '')
       const phone = String(c.phone || jid.split('@')[0] || '')
       const phoneDigits = phone.replace(/\D/g, '')
@@ -1411,7 +1411,7 @@ async function _fetchPaginatedWaEntries({ groupsOnly, search, page, perPage }) {
   }
 
   const sorted = entries
-    .map((c) => enrichContactRow(c, groupsOnly))
+    .map((c: any) => enrichContactRow(c, groupsOnly))
     .sort(_compareContactsForList)
 
   const totalFiltered = sorted.length
@@ -1430,27 +1430,27 @@ async function _fetchPaginatedWaEntries({ groupsOnly, search, page, perPage }) {
 }
 
 /** WhatsApp often syncs "." or ".." when the user hides their display name. */
-function _isUsableDisplayName(value) {
+function _isUsableDisplayName(value: any) {
   const trimmed = String(value ?? '').trim()
   if (!trimmed) return false
   if (/^[\p{P}\p{S}]+$/u.test(trimmed)) return false
   return true
 }
 
-function _pickContactLabel(...candidates) {
+function _pickContactLabel(...candidates: any) {
   for (const candidate of candidates) {
     if (_isUsableDisplayName(candidate)) return String(candidate).trim()
   }
   return null
 }
 
-function _formatPhoneLabel(phone) {
+function _formatPhoneLabel(phone: any) {
   const digits = String(phone || '').replace(/\D/g, '')
   if (!digits) return 'Contato'
   return `+${digits}`
 }
 
-function _resolveWaContactDisplayName(contact, jid) {
+function _resolveWaContactDisplayName(contact: any, jid: any) {
   const phone = contact?.phone || (jid || '').split('@')[0]
   const jidDigits = (jid || '').split('@')[0].replace(/\D/g, '')
   const phoneDigits = String(phone || '').replace(/\D/g, '')
@@ -1512,7 +1512,7 @@ async function fetchAndStoreGroups(options: { force?: boolean } = {}) {
         let added = 0
         let updated = 0
         const groupEntries = Object.entries<any>(groups)
-        await _forEachYield(groupEntries, (entry) => {
+        await _forEachYield(groupEntries, (entry: any) => {
           const [jid, meta] = entry
           if (!jid.endsWith('@g.us')) return
           groupMetaCache.set(jid, { data: meta, fetchedAt: Date.now() })
@@ -1553,7 +1553,7 @@ async function fetchAndStoreGroups(options: { force?: boolean } = {}) {
         const participating = new Set(Object.keys(groups))
         if (participating.size > 0) {
           let pruned = 0
-          await _forEachYield(Object.keys(waContacts), (jid) => {
+          await _forEachYield(Object.keys(waContacts), (jid: any) => {
             if (jid.endsWith('@g.us') && !participating.has(jid)) {
               delete waContacts[jid]
               groupMetaCache.delete(jid)
@@ -1617,12 +1617,12 @@ let totalMessages = 0
 let _currentPhone: string | null = null
 let receivedJids = new Set()
 
-function _messageCacheKey(key) {
+function _messageCacheKey(key: any) {
   if (!key?.id) return null
   return `${key.remoteJid || ''}:${key.id}`
 }
 
-function _trimMessageCaches(max = CACHE_TRIM_TARGET) {
+function _trimMessageCaches(max: any = CACHE_TRIM_TARGET) {
   while (sentMessagesCache.size > max) {
     const firstKey = sentMessagesCache.keys().next().value
     sentMessagesCache.delete(firstKey)
@@ -1633,7 +1633,7 @@ function _trimMessageCaches(max = CACHE_TRIM_TARGET) {
   }
 }
 
-function cacheMessage(key, message) {
+function cacheMessage(key: any, message: any) {
   if (!key?.id || !message) return
   sentMessagesCache.set(key.id, message)
   const composite = _messageCacheKey(key)
@@ -1652,7 +1652,7 @@ function cacheMessage(key, message) {
  * chaves enquanto conectado corrompe o estado → mensagens do grupo falham na
  * decriptação → handleLogEvent → repairSession → loop de ressincronização.
  */
-async function resetGroupSenderKeyMemory(groupJid) {
+async function resetGroupSenderKeyMemory(groupJid: any) {
   if (!groupJid?.endsWith('@g.us')) return
 
   if (sock?.authState?.keys?.set) {
@@ -1661,13 +1661,13 @@ async function resetGroupSenderKeyMemory(groupJid) {
       // de SKDM na próxima mensagem do grupo. É o comportamento canônico.
       await sock.authState.keys.set({ 'sender-key-memory': { [groupJid]: null } })
       momai.log(`Cleared sender-key-memory for ${groupJid}`)
-    } catch (e) {
+    } catch (e: any) {
       momai.log(`Failed to reset in-memory sender-key-memory: ${e.message}`)
     }
   }
 }
 
-function isSenderKeyMemoryStale(groupJid, participantIds) {
+function isSenderKeyMemoryStale(groupJid: any, participantIds: any) {
   if (!participantIds?.length) return false
 
   const fsSync = require('fs')
@@ -1680,17 +1680,17 @@ function isSenderKeyMemoryStale(groupJid, participantIds) {
 
   try {
     const mem = JSON.parse(fsSync.readFileSync(memFile, 'utf-8'))
-    const marked = Object.keys(mem).filter((k) => mem[k])
+    const marked = Object.keys(mem).filter((k: any) => mem[k])
     if (marked.length === 0) return true
 
     const participantBases = new Set(
-      participantIds.map((p) => (p || '').split('@')[0].split(':')[0]).filter(Boolean)
+      participantIds.map((p: any) => (p || '').split('@')[0].split(':')[0]).filter(Boolean)
     )
     if (participantBases.size === 0) return false
 
     let covered = 0
     for (const base of participantBases) {
-      if (marked.some((m) => m.split('@')[0].split(':')[0] === base)) covered++
+      if (marked.some((m: any) => m.split('@')[0].split(':')[0] === base)) covered++
     }
     // Se faltar algum participante em grupos pequenos (ou mais de 10% em grupos grandes),
     // a memória está desatualizada e deve ser refeita para evitar 'Aguardando mensagem'.
@@ -1704,7 +1704,7 @@ function isSenderKeyMemoryStale(groupJid, participantIds) {
   }
 }
 
-async function prepareGroupForSend(groupJid) {
+async function prepareGroupForSend(groupJid: any) {
   if (!sock || !connected) return
 
   let meta
@@ -1714,12 +1714,12 @@ async function prepareGroupForSend(groupJid) {
     // o que sozinho já estourava o timeout do painel em grupos grandes.
     meta = await withTimeout(sock.groupMetadata(groupJid), 5000)
     groupMetaCache.set(groupJid, { data: meta, fetchedAt: Date.now() })
-  } catch (e) {
+  } catch (e: any) {
     momai.log(`prepareGroupForSend metadata: ${e.message}`)
     return
   }
 
-  const participantIds = meta?.participants?.map((p) => p.id) || []
+  const participantIds = meta?.participants?.map((p: any) => p.id) || []
   momai.log(`prepareGroupForSend: ${groupJid} participants=${JSON.stringify(participantIds)}`)
 
   if (isSenderKeyMemoryStale(groupJid, participantIds)) {
@@ -1730,7 +1730,7 @@ async function prepareGroupForSend(groupJid) {
   }
 }
 
-async function getGroupParticipants(groupJid) {
+async function getGroupParticipants(groupJid: any) {
   if (!sock || !connected || !groupJid) {
     return { ok: false, error: 'WhatsApp desconectado ou JID de grupo inválido', participants: [] }
   }
@@ -1739,7 +1739,7 @@ async function getGroupParticipants(groupJid) {
   try {
     meta = await withTimeout(sock.groupMetadata(groupJid), 10000)
     groupMetaCache.set(groupJid, { data: meta, fetchedAt: Date.now() })
-  } catch (err) {
+  } catch (err: any) {
     const cached = groupMetaCache.get(groupJid)
     if (cached?.data) {
       meta = cached.data
@@ -1750,7 +1750,7 @@ async function getGroupParticipants(groupJid) {
   }
 
   const rawParticipants = meta?.participants || []
-  const participants = rawParticipants.map((p) => {
+  const participants = rawParticipants.map((p: any) => {
     const jid = p.id
     const rawNumber = (jid || '').split('@')[0] || ''
     const name = resolveContactName(jid)
@@ -1766,7 +1766,7 @@ async function getGroupParticipants(groupJid) {
   })
 
   // Ordenar: admins primeiro, depois alfabética
-  participants.sort((a, b) => {
+  participants.sort((a: any, b: any) => {
     if (a.admin && !b.admin) return -1
     if (!a.admin && b.admin) return 1
     return (a.name || '').localeCompare(b.name || '', 'pt-BR')
@@ -1848,7 +1848,7 @@ function isMessageFromDeletedConversation(jid: string | null | undefined, timest
   const matchedContact =
     waContacts[jid] ||
     waContacts[std] ||
-    (rawNum ? Object.values<any>(waContacts).find((c) => c.phone === rawNum || c.id?.split('@')[0] === rawNum) : null)
+    (rawNum ? Object.values<any>(waContacts).find((c: any) => c.phone === rawNum || c.id?.split('@')[0] === rawNum) : null)
   const candidates = new Set<string>([jid, std])
   if (rawNum) candidates.add(rawNum)
   if (matchedContact) {
@@ -1860,7 +1860,7 @@ function isMessageFromDeletedConversation(jid: string | null | undefined, timest
     if (key.startsWith('msg_')) continue
     const deletedAt = Number(deletedConversations[key]) || 0
     if (!deletedAt) continue
-    if (candidates.has(key) || [...candidates].some((c) => _isSameChat(c, key))) {
+    if (candidates.has(key) || [...candidates].some((c: any) => _isSameChat(c, key))) {
       if (timestampSec <= deletedAt) {
         return true
       }
@@ -1870,7 +1870,7 @@ function isMessageFromDeletedConversation(jid: string | null | undefined, timest
 }
 
 
-let _contactsUpdatedTimer = null
+let _contactsUpdatedTimer: ReturnType<typeof setTimeout> | null = null
 function _notifyContactsUpdated() {
   if (_contactsUpdatedTimer) return
   _contactsUpdatedTimer = setTimeout(() => {
@@ -1885,10 +1885,10 @@ function _notifyContactsUpdated() {
  * — fetch paginado com N contatos = N writes síncronos + N eventos. Aqui a escrita
  * é serializada 1× por janela (1500ms), após todas as mutações do lote.
  */
-let waContactsPersistTimer = null
+let waContactsPersistTimer: ReturnType<typeof setTimeout> | null = null
 let waContactsDirty = false
-let waContactsSnapshot = null
-function _scheduleWaContactsPersist({ emitEvent = true } = {}) {
+let waContactsSnapshot: any = null
+function _scheduleWaContactsPersist({ emitEvent = true }: any = {}) {
   waContactsDirty = true
   if (waContactsPersistTimer) return
   waContactsPersistTimer = setTimeout(async () => {
@@ -1908,7 +1908,7 @@ function _scheduleWaContactsPersist({ emitEvent = true } = {}) {
       if (emitEvent) {
         _notifyContactsUpdated()
       }
-    } catch (err) {
+    } catch (err: any) {
       momai.log(`[whatsapp] Failed to persist waContacts (avatars): ${err.message}`)
     }
   }, 1500)
@@ -1930,12 +1930,12 @@ async function flushPersistedContacts() {
       sortKeyFor: resolveContactSortKey
     })
     waContactsSnapshot = result.snapshot
-  } catch (err) {
+  } catch (err: any) {
     momai.log(`[whatsapp] Failed to flush waContacts: ${err.message}`)
   }
 }
 
-function buildPersistedHistorySnapshot(limit = MAX_PERSISTED_CONVERSATIONS) {
+function buildPersistedHistorySnapshot(limit: any = MAX_PERSISTED_CONVERSATIONS) {
   if (chatHistory.length === 0) return []
 
   const latestByJid = new Map()
@@ -1947,19 +1947,19 @@ function buildPersistedHistorySnapshot(limit = MAX_PERSISTED_CONVERSATIONS) {
 
   const keepJids = new Set(
     [...latestByJid.entries()]
-      .sort((a, b) => b[1] - a[1])
+      .sort((a: any, b: any) => b[1] - a[1])
       .slice(0, limit)
-      .map(([jid]) => jid)
+      .map(([jid]: any) => jid)
   )
 
-  return chatHistory.filter((m) => keepJids.has(m.jid))
+  return chatHistory.filter((m: any) => keepJids.has(m.jid))
 }
 
 /** Periodic prune: history lives as one row per message, retention enforced by age. */
 async function persistChatHistorySnapshot() {
   try {
     await _pruneHistoryMessages(momai, _HISTORY_RETENTION_MS)
-  } catch (e) {
+  } catch (e: any) {
     momai.log(`persistChatHistorySnapshot: ${e.message}`)
   }
 }
@@ -1970,7 +1970,7 @@ async function flushPersistedChatHistory() {
   try {
     chatHistory = buildPersistedHistorySnapshot()
     await _pruneHistoryMessages(momai, _HISTORY_RETENTION_MS)
-  } catch (e) {
+  } catch (e: any) {
     momai.log(`flushPersistedChatHistory: ${e.message}`)
   }
 }
@@ -1985,7 +1985,7 @@ async function loadChatHistory() {
       await loadDeletedConversations()
       const sources = [
         ...new Set([_currentPhone ? _getChatHistoryKey() : null, CHAT_HISTORY_KEY].filter(Boolean))
-      ].map((key) => ({
+      ].map((key: any) => ({
         key,
         phone: key === CHAT_HISTORY_KEY ? null : _currentPhone || null
       }))
@@ -2011,7 +2011,7 @@ async function loadChatHistory() {
   return _loadChatHistoryPromise
 }
 
-let _persistHistoryTimer = null
+let _persistHistoryTimer: ReturnType<typeof setTimeout> | null = null
 function schedulePersistChatHistory() {
   if (_persistHistoryTimer) clearTimeout(_persistHistoryTimer)
   _persistHistoryTimer = setTimeout(() => {
@@ -2035,13 +2035,13 @@ async function loadUnreadBadges() {
       const saved = await momai.storage.get(key)
       if (Array.isArray(saved) && saved.length > 0) {
         saved
-          .filter((v) => typeof v === 'string' && v.includes('@'))
-          .forEach((v) => unreadBadgeJids.add(v))
+          .filter((v: any) => typeof v === 'string' && v.includes('@'))
+          .forEach((v: any) => unreadBadgeJids.add(v))
         momai.log(`loadUnreadBadges: ${unreadBadgeJids.size} from ${key}`)
         return
       }
     }
-  } catch (e) {
+  } catch (e: any) {
     momai.log(`loadUnreadBadges: ${e.message}`)
   }
 }
@@ -2052,7 +2052,7 @@ function persistUnreadBadges() {
   } catch { }
 }
 
-function unreadBadgeMatches(entry, jid) {
+function unreadBadgeMatches(entry: any, jid: any) {
   if (entry === jid) return true
   const [entryUser, entryDomain] = String(entry).split('@')
   const [jidUser, jidDomain] = String(jid).split('@')
@@ -2064,7 +2064,7 @@ function unreadBadgeMatches(entry, jid) {
   return !!entryDigits && entryDigits === jidDigits
 }
 
-async function addUnreadBadge(jid) {
+async function addUnreadBadge(jid: any) {
   if (!jid || typeof jid !== 'string' || !jid.includes('@')) return
   await loadUnreadBadges()
   if (!unreadBadgeJids.has(jid)) {
@@ -2078,7 +2078,7 @@ async function addUnreadBadge(jid) {
   })
 }
 
-async function removeUnreadBadge(jid) {
+async function removeUnreadBadge(jid: any) {
   if (!jid || typeof jid !== 'string' || !jid.includes('@')) return false
   await loadUnreadBadges()
   let changed = false
@@ -2096,7 +2096,7 @@ async function removeUnreadBadge(jid) {
   return changed
 }
 
-function resolveStandardJid(jid) {
+function resolveStandardJid(jid: any) {
   if (!jid) return null
 
   // Strip Baileys device suffix (e.g. 55...:1@s.whatsapp.net -> 55...@s.whatsapp.net)
@@ -2111,20 +2111,20 @@ function resolveStandardJid(jid) {
 
   // Try to find by LID mapping
   const matchByLid = Object.values<any>(waContacts).find(
-    (c) => c.lid === standard || c.lid === rawNumber || (c.lid && c.lid.split('@')[0] === rawNumber)
+    (c: any) => c.lid === standard || c.lid === rawNumber || (c.lid && c.lid.split('@')[0] === rawNumber)
   )
   if (matchByLid) return matchByLid.id
 
   // Try to find by phone (for LID-like JIDs or phone numbers that are actually mapped)
   const matchByPhone = Object.values<any>(waContacts).find(
-    (c) => c.phone === rawNumber || (digitsOnly.length >= 7 && c.phone === digitsOnly)
+    (c: any) => c.phone === rawNumber || (digitsOnly.length >= 7 && c.phone === digitsOnly)
   )
   if (matchByPhone) return matchByPhone.id
 
   // Try to find by matching ID
   if (digitsOnly.length >= 7 && !standard.endsWith('@g.us')) {
     const matchById = Object.values<any>(waContacts).find(
-      (c) => c.id && c.id.split('@')[0].replace(/\D/g, '') === digitsOnly
+      (c: any) => c.id && c.id.split('@')[0].replace(/\D/g, '') === digitsOnly
     )
     if (matchById) return matchById.id
     if (!standard.endsWith('@lid') && !standard.endsWith('@s.whatsapp.net')) {
@@ -2136,7 +2136,7 @@ function resolveStandardJid(jid) {
 }
 
 /** DM via @lid: Baileys may put a @g.us JID in participant — ignore for 1:1 chats. */
-function resolveMessageSenderJid(remoteJid, participant) {
+function resolveMessageSenderJid(remoteJid: any, participant: any) {
   const isGroup = remoteJid?.endsWith('@g.us')
   if (isGroup) {
     const sender = participant || remoteJid
@@ -2148,7 +2148,7 @@ function resolveMessageSenderJid(remoteJid, participant) {
   return resolveStandardJid(remoteJid) || remoteJid
 }
 
-function enrichHistoryEntry(h) {
+function enrichHistoryEntry(h: any) {
   if (!h) return h
   let remoteJid = h.jid || ''
   const isGroupChat = remoteJid.endsWith('@g.us')
@@ -2211,7 +2211,7 @@ function enrichHistoryEntry(h) {
   }
 }
 
-function resolveContactName(jid, pushName = null) {
+function resolveContactName(jid: any, pushName: any = null) {
   if (!jid) return ''
 
   jid = resolveStandardJid(jid)
@@ -2220,7 +2220,7 @@ function resolveContactName(jid, pushName = null) {
     if (waContacts[jid]) {
       return _resolveWaContactDisplayName(waContacts[jid], jid)
     }
-    const matched = Object.values<any>(waContacts).find((c) => c.lid === jid)
+    const matched = Object.values<any>(waContacts).find((c: any) => c.lid === jid)
     if (matched) {
       return resolveContactName(matched.id)
     }
@@ -2251,7 +2251,7 @@ function resolveContactName(jid, pushName = null) {
   }
 
   const wc =
-    waContacts[jid] || Object.values<any>(waContacts).find((c) => c.id.split('@')[0] === rawNumber)
+    waContacts[jid] || Object.values<any>(waContacts).find((c: any) => c.id.split('@')[0] === rawNumber)
   if (wc) return _resolveWaContactDisplayName(wc, jid)
 
   for (const [key, contact] of Object.entries<any>(waContacts)) {
@@ -2267,7 +2267,7 @@ function resolveContactName(jid, pushName = null) {
   if (_isUsableDisplayName(pushName)) {
     const target = String(pushName).trim()
     const match = Object.values<any>(waContacts).find(
-      (c) =>
+      (c: any) =>
         c &&
         c.id &&
         !String(c.id).endsWith('@lid') &&
@@ -2294,7 +2294,7 @@ function isProfilePicUrlExpired(url: string | null | undefined): boolean {
   return false
 }
 
-function getStoredAvatarUrl(jid) {
+function getStoredAvatarUrl(jid: any) {
   if (!jid) return null
   const direct = waContacts[jid]?.profilePicUrl
   if (direct && !isProfilePicUrlExpired(direct)) return direct
@@ -2324,7 +2324,7 @@ function resolveChatAvatarUrl(jid: string | null | undefined, isGroup?: boolean,
   return null
 }
 
-async function ensureAvatarForJid(jid, opts: any = {}) {
+async function ensureAvatarForJid(jid: any, opts: any = {}) {
   if (!jid) return null
 
   const standardJid = resolveStandardJid(jid) || jid
@@ -2412,10 +2412,10 @@ async function ensureAvatarForJid(jid, opts: any = {}) {
   }
 }
 
-function _isContactDisabled(jid) {
+function _isContactDisabled(jid: any) {
   const rawNumber = (jid || '').split('@')[0] || jid
   const digitsOnly = rawNumber.replace(/\D/g, '')
-  return disabledContacts.some((d) => {
+  return disabledContacts.some((d: any) => {
     const dDigits = String(d).replace(/\D/g, '')
     return (
       d === jid ||
@@ -2427,7 +2427,7 @@ function _isContactDisabled(jid) {
 
 /** Normaliza um contato (nome/número/JID) para um JID canônico para o
  * disabledContacts. Se não resolve, vira `dígitos@s.whatsapp.net`. */
-function _normalizeContactId(raw) {
+function _normalizeContactId(raw: any) {
   const resolved = resolveJidForSending(raw)
   if (resolved && resolved.includes('@')) return resolved
   const digits = String(raw).replace(/\D/g, '')
@@ -2439,7 +2439,7 @@ function _cleanupStaleContacts() {
   for (const [key, contact] of Object.entries<any>(waContacts)) {
     if (!key.endsWith('@lid')) continue
     const standardMatch = Object.values<any>(waContacts).find(
-      (c) =>
+      (c: any) =>
         c.id &&
         c.id.endsWith('@s.whatsapp.net') &&
         ((contact.name && c.name === contact.name) ||
@@ -2500,13 +2500,13 @@ function _getWaPrivacySettingsKey() {
  * "Meus contatos": only entries with an address-book name (or a business
  * verified name) count — a push name alone does not.
  */
-function _presenceSubjectFor(jid) {
+function _presenceSubjectFor(jid: any) {
   const raw = String(jid || '').trim()
   const standard = resolveStandardJid(raw) || raw
   const digits = _normalizePrivacyPhone(raw)
   let entry = waContacts[raw] || (standard !== raw ? waContacts[standard] : null)
   if (!entry && digits) {
-    entry = Object.values<any>(waContacts).find((c) => c && c.phone === digits) || null
+    entry = Object.values<any>(waContacts).find((c: any) => c && c.phone === digits) || null
   }
   // "Meus contatos" = nome vindo da agenda (contacts.upsert) ou nome salvo pelo
   // usuário na própria extensão. `notify` (push name) sozinho não conta.
@@ -2525,7 +2525,7 @@ function _presenceSubjectFor(jid) {
  * the resolved phone jid and the LID known for that contact. Presence stanzas
  * can arrive under any of them, while the UI asks with the chat jid.
  */
-function _presenceAliases(jid) {
+function _presenceAliases(jid: any) {
   const raw = String(jid || '').trim()
   const keys = new Set([raw])
   if (!raw) return []
@@ -2535,11 +2535,11 @@ function _presenceAliases(jid) {
     const linked = waContacts[key]?.lid
     if (typeof linked === 'string' && linked.includes('@')) keys.add(linked)
   }
-  return [...keys].filter((key) => typeof key === 'string' && key.includes('@'))
+  return [...keys].filter((key: any) => typeof key === 'string' && key.includes('@'))
 }
 
 /** Finds a stored presence entry by exact jid, alias or digits (jid variants). */
-function _findPresenceEntry(jid) {
+function _findPresenceEntry(jid: any) {
   for (const key of _presenceAliases(jid)) {
     if (presenceState.has(key)) return presenceState.get(key)
   }
@@ -2555,7 +2555,7 @@ function _findPresenceEntry(jid) {
  * Public shape of a presence entry, re-gated by the CURRENT policy: a rule
  * change hides a field immediately, even for data already in memory.
  */
-function _presencePayload(jid, now = Date.now()) {
+function _presencePayload(jid: any, now: any = Date.now()) {
   const raw = String(jid || '').trim()
   if (!raw) return null
   const entry = _findPresenceEntry(raw)
@@ -2583,7 +2583,7 @@ function _presencePayload(jid, now = Date.now()) {
   return payload
 }
 
-function _emitPresenceUpdate(jid) {
+function _emitPresenceUpdate(jid: any) {
   const aliases = _presenceAliases(jid)
   const targets = aliases.length > 0 ? aliases : [jid]
   for (const target of targets) {
@@ -2593,7 +2593,7 @@ function _emitPresenceUpdate(jid) {
 }
 
 /** Stores only the fields the policy allows; returns false when nothing may be kept. */
-function _storePresenceEntry(jid, data, now) {
+function _storePresenceEntry(jid: any, data: any, now: any) {
   const subject = _presenceSubjectFor(jid)
   const gated = _applyPresencePolicy(presencePolicy, subject, data)
   const hasOnline = Object.prototype.hasOwnProperty.call(gated, 'online')
@@ -2719,7 +2719,7 @@ async function _loadPresencePolicy() {
   try {
     const stored = await momai.storage.get(_getPresencePolicyKey())
     if (stored) presencePolicy = _normalizePresencePolicy(stored)
-  } catch (e) {
+  } catch (e: any) {
     momai.log(`loadPresencePolicy: ${e?.message || e}`)
   }
 }
@@ -2727,7 +2727,7 @@ async function _loadPresencePolicy() {
 async function _persistPresencePolicy() {
   try {
     await momai.storage.set(_getPresencePolicyKey(), presencePolicy)
-  } catch (e) {
+  } catch (e: any) {
     momai.log(`persistPresencePolicy: ${e?.message || e}`)
   }
 }
@@ -2737,7 +2737,7 @@ async function _persistPresencePolicy() {
  * customized the policy, the derived one (all/contacts/except/none) is applied
  * verbatim, so no visibility rule is invented by the extension.
  */
-async function _syncAccountPrivacies(force) {
+async function _syncAccountPrivacies(force: any) {
   if (!sock || !connected) return
   try {
     const settings = await withTimeout(sock.fetchPrivacySettings(force === true), 8000)
@@ -2755,7 +2755,7 @@ async function _syncAccountPrivacies(force) {
         )
       }
     }
-  } catch (e) {
+  } catch (e: any) {
     momai.log(`[presence] fetchPrivacySettings failed: ${e?.message || e}`)
   }
 }
@@ -2780,7 +2780,7 @@ function _recentPresenceTargets() {
  * Subscribes to presence only for subjects the policy allows and that are
  * monitored. `force` re-subscribes even if we already did it this session.
  */
-async function _subscribePresence(jids, opts: any = {}) {
+async function _subscribePresence(jids: any, opts: any = {}) {
   if (!sock || !connected) return []
   const force = opts?.force === true
   const limit = Math.max(1, Number(opts?.limit) || PRESENCE_SUBSCRIBE_LIMIT)
@@ -2809,11 +2809,11 @@ async function _subscribePresence(jids, opts: any = {}) {
     }
   }
   if (targets.size === 0) return accepted
-  await _mapWithConcurrency([...targets], 3, async (jid) => {
+  await _mapWithConcurrency([...targets], 3, async (jid: any) => {
     try {
       await withTimeout(sock.presenceSubscribe(jid), 5000)
       presenceSubscribed.set(jid, Date.now())
-    } catch (e) {
+    } catch (e: any) {
       momai.log(`presenceSubscribe ${jid}: ${e?.message || e}`)
     }
   })
@@ -2925,7 +2925,7 @@ async function main() {
   // Signal ready BEFORE connect() — evita travar o Node no pós-install.
   // Antes, o host esperava 10s por 'ready' enquanto connect() fazia Baileys + decrypt.
   // Se connect() falhasse ou demorasse, GET /automations e /llm/providers ficavam presos.
-  process.send({ type: 'ready' })
+  process.send?.({ type: 'ready' })
 
   setInterval(() => {
     persistChatHistorySnapshot().catch(() => { })
@@ -2965,7 +2965,7 @@ async function main() {
     const shouldAutoConnect = hasPlainFile ? _hasSavedSession() : hasEncFile
     if (shouldAutoConnect) {
       loadBaileys()
-      connect().catch((err) => momai.log(`[fix] connect async failed (não bloqueia ready): ${err.message}`))
+      connect().catch((err: any) => momai.log(`[fix] connect async failed (não bloqueia ready): ${err.message}`))
     } else {
       momai.log('[whatsapp] Sem sessão salva, aguardando QR (não carrega Baileys no boot)')
     }
@@ -2995,7 +2995,7 @@ async function connect() {
         sock.ev.removeAllListeners('creds.update')
         sock.ev.removeAllListeners('messages.upsert')
         sock.end(undefined)
-      } catch (e) {
+      } catch (e: any) {
         momai.log(`Error closing old socket: ${e.message}`)
       }
       try {
@@ -3062,7 +3062,7 @@ async function connect() {
           }
         },
         {
-          write: (msg) => {
+          write: (msg: any) => {
             try {
               const parsed = JSON.parse(msg)
               let levelStr = 'WARN'
@@ -3105,7 +3105,7 @@ async function connect() {
         const mock = {
           info: () => { },
           debug: () => { },
-          warn: (obj, msg) => {
+          warn: (obj: any, msg: any) => {
             const warnText = msg || obj?.msg || ''
             const warnRaw =
               obj?.err?.message ||
@@ -3125,7 +3125,7 @@ async function connect() {
             momai.log(`[Baileys:WARN] ${msg || JSON.stringify(obj)}${warnDetail ? ' (' + warnDetail + ')' : ''}`)
             handleLogEvent(obj, msg)
           },
-          error: (obj, msg) => {
+          error: (obj: any, msg: any) => {
             const msgText = msg || obj?.msg || ''
             const rawDetail =
               obj?.err?.message ||
@@ -3182,14 +3182,14 @@ async function connect() {
       connectTimeoutMs: 60000,
       keepAliveIntervalMs: 15000,
       defaultQueryTimeoutMs: 60000,
-      cachedGroupMetadata: async (jid) => {
+      cachedGroupMetadata: async (jid: any) => {
         const entry = groupMetaCache.get(jid)
         if (entry && Date.now() - entry.fetchedAt < 5 * 60 * 1000) {
           return entry.data
         }
         return undefined
       },
-      getMessage: async (key) => {
+      getMessage: async (key: any) => {
         if (!key?.id) return undefined
         const composite = _messageCacheKey(key)
         if (composite && messageStore.has(composite)) {
@@ -3228,7 +3228,7 @@ async function connect() {
 
     // Presença: o servidor só envia o que o contato permite ver. Ainda assim,
     // todo campo passa pelas regras locais antes de virar evento/estado.
-    sock.ev.on('presence.update', (update) => {
+    sock.ev.on('presence.update', (update: any) => {
       try {
         const now = Date.now()
         const id = String(update?.id || '').trim()
@@ -3248,12 +3248,12 @@ async function connect() {
           }
           _emitPresenceUpdate(jid)
         }
-      } catch (e) {
+      } catch (e: any) {
         momai.log(`presence.update handler: ${e?.message || e}`)
       }
     })
 
-    sock.ev.on('connection.update', async (update) => {
+    sock.ev.on('connection.update', async (update: any) => {
       const { qr, connection, lastDisconnect } = update
       momai.log(`conn: qr=${!!qr} ${connection}`)
 
@@ -3315,7 +3315,7 @@ async function connect() {
         // encrypted backup (creds.json.enc). The plain creds.json is KEPT: it is
         // Baileys' working copy, and the session must survive restarts even when
         // safeStorage is unavailable or the ciphertext turns out corrupt.
-        reEncryptCredsAfterBaileys(authDir).catch((err) =>
+        reEncryptCredsAfterBaileys(authDir).catch((err: any) =>
           momai.log(`post-connect re-encrypt failed: ${err.message}`)
         )
 
@@ -3375,7 +3375,7 @@ async function connect() {
           // cache populado (a resolução sob demanda do send é o segundo plano).
           setTimeout(() => {
             const hasGroups = Object.values<any>(waContacts).some(
-              (c) => c && c.id && c.id.endsWith('@g.us')
+              (c: any) => c && c.id && c.id.endsWith('@g.us')
             )
             if (!hasGroups) fetchAndStoreGroups().catch(() => { })
           }, 10000)
@@ -3393,10 +3393,10 @@ async function connect() {
         setTimeout(async () => {
           try {
             const total = Object.values<any>(waContacts).filter(
-              (c) => c.phone && !c.id.endsWith('@g.us')
+              (c: any) => c.phone && !c.id.endsWith('@g.us')
             ).length
             momai.sendEvent('contacts_synced', { count: total, isFinal: true })
-          } catch (err) {
+          } catch (err: any) {
             momai.log(`Error finalizing contact sync event: ${err.message}`)
           }
         }, 3000)
@@ -3413,7 +3413,7 @@ async function connect() {
         // otherwise an abandoned QR attempt would leave creds.json.enc on disk
         // and trigger auto-connect on the next boot.
         if (hasSavedSession) {
-          reEncryptCredsAfterBaileys(authDir).catch((err) =>
+          reEncryptCredsAfterBaileys(authDir).catch((err: any) =>
             momai.log(`post-close re-encrypt failed: ${err.message}`)
           )
         }
@@ -3457,7 +3457,7 @@ async function connect() {
             if (fsSync.existsSync(authDir)) {
               fsSync.rmSync(authDir, { recursive: true, force: true })
             }
-          } catch (err) {
+          } catch (err: any) {
             momai.log(`logged-out wipe failed: ${err.message}`)
           }
           // Drop the dead session from memory too (contacts, history, socket):
@@ -3469,13 +3469,13 @@ async function connect() {
           _clearReconnectTimer()
           // Sem QR, espera 5s em vez de 500ms para não segurar thread pool do Node
           setTimeout(() => {
-            connect().catch((err) => momai.log(`post-loggedout connect failed: ${err.message}`))
+            connect().catch((err: any) => momai.log(`post-loggedout connect failed: ${err.message}`))
           }, 5000)
         }
       }
     })
 
-    sock.ev.on('messaging-history.set', async ({ contacts: syncedContacts, chats: syncedChats, messages: syncedMessages }) => {
+    sock.ev.on('messaging-history.set', async ({ contacts: syncedContacts, chats: syncedChats, messages: syncedMessages }: any) => {
       _markSyncingContacts()
       const before = Object.keys(waContacts).length
       let added = 0
@@ -3484,7 +3484,7 @@ async function connect() {
 
       if (syncedContacts?.length) {
         momai.log(`History sync: received ${syncedContacts.length} contacts`)
-        await _forEachYield(syncedContacts, (c) => {
+        await _forEachYield(syncedContacts, (c: any) => {
           if (c.id) receivedJids.add(c.id)
         })
 
@@ -3495,7 +3495,7 @@ async function connect() {
         // loop). O worker ficava dezenas de segundos sem processar comandos
         // (send_message pendurava e o overlay travava).
         const byVerifiedName = new Map()
-        await _forEachYield(Object.values<any>(waContacts), (existing) => {
+        await _forEachYield(Object.values<any>(waContacts), (existing: any) => {
           if (existing.verifiedName) {
             if (!byVerifiedName.has(existing.verifiedName)) {
               byVerifiedName.set(existing.verifiedName, existing)
@@ -3506,7 +3506,7 @@ async function connect() {
         // Processa o lote em chunks com yield do event loop: sem isso o worker
         // fica "dezenas de segundos" sem processar comandos IPC (send_message
         // pendura e estoura o timeout de 30s do host). (ver _forEachYield)
-        await _forEachYield(syncedContacts, (c) => {
+        await _forEachYield(syncedContacts, (c: any) => {
           if (!c.id) return
 
           // For @lid contacts, try to resolve to a standard JID or associate with existing contact
@@ -3515,7 +3515,7 @@ async function connect() {
             const existingMatch =
               byVerifiedName.get(c.verifiedName) ||
               Object.values<any>(waContacts).find(
-                (ex) =>
+                (ex: any) =>
                   ex.id &&
                   ex.id.endsWith('@s.whatsapp.net') &&
                   ((c.name && ex.name === c.name) || (c.notify && ex.notify === c.notify))
@@ -3557,7 +3557,7 @@ async function connect() {
 
       if (syncedChats?.length) {
         momai.log(`History sync: received ${syncedChats.length} chats`)
-        await _forEachYield(syncedChats, (c) => {
+        await _forEachYield(syncedChats, (c: any) => {
           if (!c.id) return
           receivedJids.add(c.id)
           if (c.id.endsWith('@g.us')) return
@@ -3583,7 +3583,7 @@ async function connect() {
 
       if (syncedMessages?.length) {
         momai.log(`History sync: received ${syncedMessages.length} messages`)
-        await _forEachYield(syncedMessages, (m) => {
+        await _forEachYield(syncedMessages, (m: any) => {
           const jid = m.key?.remoteJid
           if (!jid || jid.endsWith('@g.us')) return
           receivedJids.add(jid)
@@ -3622,7 +3622,7 @@ async function connect() {
       }
     })
 
-    sock.ev.on('contacts.upsert', async (contacts) => {
+    sock.ev.on('contacts.upsert', async (contacts: any) => {
       let updated = 0
       // Índice verifiedName→contato padrão (UMA vez por lote). Antes, cada
       // contato @lid fazia Object.values(waContacts).find() — O(n²) e bloqueava
@@ -3635,7 +3635,7 @@ async function connect() {
           }
         }
       }
-      await _forEachYield(contacts, (c) => {
+      await _forEachYield(contacts, (c: any) => {
         if (c.id) receivedJids.add(c.id)
         if (!c.id) return
 
@@ -3643,7 +3643,7 @@ async function connect() {
           const existingMatch =
             byVerifiedName.get(c.verifiedName) ||
             Object.values<any>(waContacts).find(
-              (ex) =>
+              (ex: any) =>
                 ex.id &&
                 ex.id.endsWith('@s.whatsapp.net') &&
                 ((c.name && ex.name === c.name) || (c.notify && ex.notify === c.notify))
@@ -3680,7 +3680,7 @@ async function connect() {
       }
     })
 
-    sock.ev.on('contacts.update', async (updates) => {
+    sock.ev.on('contacts.update', async (updates: any) => {
       let changed = 0
       // Índice lid→contato padrão (UMA vez por lote) — evita o O(n²) de
       // Object.values(waContacts).find() por update @lid.
@@ -3688,7 +3688,7 @@ async function connect() {
       for (const existing of Object.values<any>(waContacts)) {
         if (existing.lid) byLid.set(existing.lid, existing)
       }
-      await _forEachYield(updates, (u) => {
+      await _forEachYield(updates, (u: any) => {
         if (u.id) receivedJids.add(u.id)
         if (!u.id) return
 
@@ -3719,10 +3719,10 @@ async function connect() {
       }
     })
 
-    sock.ev.on('groups.upsert', async (groupMetas) => {
+    sock.ev.on('groups.upsert', async (groupMetas: any) => {
       if (!groupMetas?.length) return
       let changed = false
-      await _forEachYield(groupMetas, (meta) => {
+      await _forEachYield(groupMetas, (meta: any) => {
         if (!meta.id || !meta.id.endsWith('@g.us')) return
         groupMetaCache.set(meta.id, { data: meta, fetchedAt: Date.now() })
         const subjectName = meta.subject ? String(meta.subject).trim() : null
@@ -3748,10 +3748,10 @@ async function connect() {
       }
     })
 
-    sock.ev.on('groups.update', async (updates) => {
+    sock.ev.on('groups.update', async (updates: any) => {
       if (!updates?.length) return
       let changed = false
-      await _forEachYield(updates, (u) => {
+      await _forEachYield(updates, (u: any) => {
         if (!u.id || !u.id.endsWith('@g.us')) return
         if (u.subject && _isUsableDisplayName(u.subject)) {
           if (!waContacts[u.id]) {
@@ -3779,7 +3779,7 @@ async function connect() {
     sock.ev.on('messages.update', handleMessagesUpdate)
     sock.ev.on('message-receipt.update', handleMessageReceiptUpdate)
     sock.ev.on('call', handleIncomingCalls)
-  } catch (err) {
+  } catch (err: any) {
     isConnecting = false
     momai.log(`Connection error: ${err.message}`)
     _clearReconnectTimer()
@@ -3798,7 +3798,7 @@ async function handleMessagesUpdate(updates: any[]) {
     const numericStatus = typeof nextStatus === 'number' ? nextStatus : Number(nextStatus)
     const validStatus = !isNaN(numericStatus) ? numericStatus : nextStatus
 
-    const target = chatHistory.find((m) => m && (m.id === id || String(m.id) === id))
+    const target = chatHistory.find((m: any) => m && (m.id === id || String(m.id) === id))
     if (target) {
       const curNum = typeof target.status === 'number' ? target.status : Number(target.status)
       if (isNaN(curNum) || (typeof validStatus === 'number' && validStatus >= curNum) || target.status !== validStatus) {
@@ -3830,7 +3830,7 @@ async function handleMessageReceiptUpdate(receiptUpdates: any[]) {
     const newStatus = receipt.readTimestamp ? 4 : receipt.receiptTimestamp ? 3 : null
     if (!newStatus) continue
 
-    const target = chatHistory.find((m) => m && (m.id === id || String(m.id) === id))
+    const target = chatHistory.find((m: any) => m && (m.id === id || String(m.id) === id))
     if (target) {
       const curNum = typeof target.status === 'number' ? target.status : Number(target.status)
       if (isNaN(curNum) || newStatus >= curNum) {
@@ -3852,7 +3852,7 @@ async function handleMessageReceiptUpdate(receiptUpdates: any[]) {
   }
 }
 
-async function handleMessagesUpsert({ messages, type }) {
+async function handleMessagesUpsert({ messages, type }: any) {
   const isHistoryAppend = type && type !== 'notify'
   for (const msg of messages) {
     const messageId = msg.key?.id ? String(msg.key.id) : null
@@ -3879,7 +3879,7 @@ async function handleMessagesUpsert({ messages, type }) {
       const targetId = targetKey?.id
       const emoji = reaction.text || ''
       if (targetId) {
-        const target = chatHistory.find((m) => m.id === targetId)
+        const target = chatHistory.find((m: any) => m.id === targetId)
         if (target) {
           target.reactions = target.reactions || []
           const fromMe = Boolean(msg.key.fromMe)
@@ -4008,10 +4008,10 @@ async function handleMessagesUpsert({ messages, type }) {
         ? senderJid
         : null
     if (lidJid) {
-      const hasLidMapping = Object.values<any>(waContacts).some((c) => c.lid === lidJid)
+      const hasLidMapping = Object.values<any>(waContacts).some((c: any) => c.lid === lidJid)
       if (!hasLidMapping && msg.pushName) {
         const match = Object.values<any>(waContacts).find(
-          (c) => !c.id.endsWith('@lid') && (c.notify === msg.pushName || c.name === msg.pushName)
+          (c: any) => !c.id.endsWith('@lid') && (c.notify === msg.pushName || c.name === msg.pushName)
         )
         if (match) {
           waContacts[match.id].lid = lidJid
@@ -4100,7 +4100,7 @@ async function handleMessagesUpsert({ messages, type }) {
           _scheduleWaContactsPersist()
         }
         groupMetaCache.set(msg.key.remoteJid, { data: meta, fetchedAt: Date.now() })
-      } catch (err) {
+      } catch (err: any) {
         momai.log(`Failed to fetch group metadata: ${err.message}`)
       }
     }
@@ -4160,7 +4160,7 @@ async function handleMessagesUpsert({ messages, type }) {
               _scheduleWaContactsPersist()
             }
           }
-        } catch (err) {
+        } catch (err: any) {
           momai.log(`Failed to fetch fresh group metadata: ${err.message}`)
           // Fallback to cache if exists
           if (cached) groupAnnounce = !!cached.data?.announce
@@ -4216,7 +4216,7 @@ async function handleMessagesUpsert({ messages, type }) {
         // em conversa 1:1): localiza a mensagem citada no histórico local.
         const quotedId = String(extractedQuoted.id)
         const original = chatHistory.find(
-          (h) => h && (h.id === quotedId || String(h.id || '') === quotedId)
+          (h: any) => h && (h.id === quotedId || String(h.id || '') === quotedId)
         )
         if (original) {
           extractedQuoted.from =
@@ -4383,7 +4383,7 @@ async function handleMessagesUpsert({ messages, type }) {
         const meId = resolveStandardJid(myJid)
 
         if (meId && meta?.participants) {
-          const meParticipant = meta.participants.find((p) => resolveStandardJid(p.id) === meId)
+          const meParticipant = meta.participants.find((p: any) => resolveStandardJid(p.id) === meId)
           isMeAdmin = !!(meParticipant?.admin || meParticipant?.isSuperAdmin)
 
           if (isMeAdmin) {
@@ -4491,7 +4491,7 @@ async function handleMessagesUpsert({ messages, type }) {
   }
 }
 
-async function handleIncomingCalls(calls) {
+async function handleIncomingCalls(calls: any) {
   for (const call of calls) {
     momai.log(`[call-debug] Call received: id=${call.id} status=${call.status} from=${call.from} isGroup=${call.isGroup}`)
     if (call.status === 'offer' && !notificationsDisabled) {
@@ -4526,7 +4526,7 @@ async function handleIncomingCalls(calls) {
   }
 }
 
-async function saveIncomingAudio(msg) {
+async function saveIncomingAudio(msg: any) {
   try {
     const audioMessage = msg.message?.audioMessage
     if (!audioMessage) return null
@@ -4569,13 +4569,13 @@ async function saveIncomingAudio(msg) {
       momai.log(`[whatsapp-audio] Saved audio message: ${filename}`)
       return filename
     }
-  } catch (err) {
+  } catch (err: any) {
     momai.log(`[whatsapp-audio] Failed to download audio: ${err.message}`)
   }
   return null
 }
 
-async function saveIncomingSticker(msg) {
+async function saveIncomingSticker(msg: any) {
   try {
     const rawMsg = msg.message
     const innerMsg =
@@ -4637,7 +4637,7 @@ async function saveIncomingSticker(msg) {
       momai.log(`[whatsapp-sticker] Saved sticker message: ${filename} (${buffer.length} bytes)`)
       return filename
     }
-  } catch (err) {
+  } catch (err: any) {
     momai.log(`[whatsapp-sticker] Failed to download sticker: ${err.message}`)
   }
   return null
@@ -4646,7 +4646,7 @@ async function saveIncomingSticker(msg) {
 const failedImageDecryptIds = new Set<string>()
 const MAX_FAILED_IMAGE_DECRYPT_IDS = 500
 
-async function saveIncomingImage(msg) {
+async function saveIncomingImage(msg: any) {
   const msgId = String(msg?.key?.id || '').trim()
   if (msgId && failedImageDecryptIds.has(msgId)) {
     return null
@@ -4714,7 +4714,7 @@ async function saveIncomingImage(msg) {
       momai.log(`[whatsapp-image] Saved image message: ${filename} (${buffer.length} bytes)`)
       return filename
     }
-  } catch (err) {
+  } catch (err: any) {
     const errMsg = String(err?.message || err || '')
     const isPermanentMediaError =
       errMsg.includes('BAD_DECRYPT') || errMsg.includes('410') || errMsg.includes('404')
@@ -4732,7 +4732,7 @@ async function saveIncomingImage(msg) {
   return null
 }
 
-async function saveIncomingDocument(msg) {
+async function saveIncomingDocument(msg: any) {
   try {
     const rawMsg = msg.message
     const innerMsg =
@@ -4796,7 +4796,7 @@ async function saveIncomingDocument(msg) {
       momai.log(`[whatsapp-document] Saved document message: ${filename} (${buffer.length} bytes)`)
       return { filename, displayName: rawName || filename }
     }
-  } catch (err) {
+  } catch (err: any) {
     momai.log(`[whatsapp-document] Failed to download document: ${err.message}`)
   }
   return null
@@ -4808,7 +4808,7 @@ async function saveIncomingDocument(msg) {
  * picks the container extension from the mimetype. GIFs never reach here
  * (they ride on videoMessage with gifPlayback and keep their own branch).
  */
-async function saveIncomingVideo(msg) {
+async function saveIncomingVideo(msg: any) {
   try {
     const rawMsg = msg.message
     const innerMsg =
@@ -4878,7 +4878,7 @@ async function saveIncomingVideo(msg) {
       momai.log(`[whatsapp-video] Saved video message: ${filename} (${buffer.length} bytes)`)
       return filename
     }
-  } catch (err) {
+  } catch (err: any) {
     momai.log(`[whatsapp-video] Failed to download video: ${err.message}`)
   }
   return null
@@ -4889,8 +4889,8 @@ async function saveIncomingVideo(msg) {
  * Acrobat/browser for .pdf), mirroring `open_attachment` in momai-emails.
  * The filename is confined to the extension `documents/` dir.
  */
-function openDocumentWithDefaultApp(filename) {
-  return new Promise<{ ok: boolean; path?: string; error?: string }>((resolve) => {
+function openDocumentWithDefaultApp(filename: any) {
+  return new Promise<{ ok: boolean; path?: string; error?: string }>((resolve: any) => {
     const resolved =
       typeof _resolveDocumentPath === 'function'
         ? _resolveDocumentPath(momai.storage.storageDir, filename)
@@ -4910,7 +4910,7 @@ function openDocumentWithDefaultApp(filename) {
         : process.platform === 'darwin'
           ? { file: 'open', args: [resolved] }
           : { file: 'xdg-open', args: [resolved] }
-    require('child_process').execFile(opener.file, opener.args, (err) => {
+    require('child_process').execFile(opener.file, opener.args, (err: any) => {
       if (err) {
         momai.log(`[whatsapp-document] Failed to open document: ${err.message}`)
         return resolve({ ok: false, error: err.message || String(err) })
@@ -4920,7 +4920,7 @@ function openDocumentWithDefaultApp(filename) {
   })
 }
 
-function resolveJidForSending(contact) {
+function resolveJidForSending(contact: any) {
   const resolved = _resolveJidForSendingPure(contact, {
     waContacts,
     contactNames,
@@ -4937,13 +4937,13 @@ function resolveJidForSending(contact) {
  * criado depois), busca os grupos do WhatsApp sob demanda
  * (groupFetchAllParticipating) com cooldown e tenta de novo.
  */
-async function findGroupJidByDisplayName(name) {
+async function findGroupJidByDisplayName(name: any) {
   const clean = String(name || '').trim().toLowerCase()
   if (!clean) return null
 
   const matchInCache = () =>
     Object.values<any>(waContacts).find(
-      (c) => c && c.id && c.id.endsWith('@g.us') && _groupNameMatches(c, clean)
+      (c: any) => c && c.id && c.id.endsWith('@g.us') && _groupNameMatches(c, clean)
     )
 
   const cached = matchInCache()
@@ -4959,13 +4959,13 @@ async function findGroupJidByDisplayName(name) {
   return null
 }
 
-function _groupNameMatches(contact, clean) {
+function _groupNameMatches(contact: any, clean: any) {
   const candidates = [contact.name, contact.notify, contact.verifiedName]
-    .filter((s) => s && typeof s === 'string')
-    .map((s) => String(s).trim().toLowerCase())
-    .filter((s) => s && s !== 'grupo')
+    .filter((s: any) => s && typeof s === 'string')
+    .map((s: any) => String(s).trim().toLowerCase())
+    .filter((s: any) => s && s !== 'grupo')
   if (candidates.includes(clean)) return true
-  return candidates.some((s) => s.includes(clean) || clean.includes(s))
+  return candidates.some((s: any) => s.includes(clean) || clean.includes(s))
 }
 
 // Builds the Baileys message content (with image → caption). Implementação em
@@ -4976,7 +4976,7 @@ function _groupNameMatches(contact, clean) {
  * de conexão/handshake no boot (evita erro "not connected" se o usuário enviar mensagem
  * logo no primeiro segundo após abrir a MomAI).
  */
-async function waitForConnection(maxWaitMs = 8000): Promise<boolean> {
+async function waitForConnection(maxWaitMs: any = 8000): Promise<boolean> {
   if (connected && sock?.ws?.isOpen) return true
   if (!_hasSavedSession()) return false
 
@@ -4987,24 +4987,24 @@ async function waitForConnection(maxWaitMs = 8000): Promise<boolean> {
       momai.log(`[whatsapp] Conexão pronta após ${Date.now() - start}ms`)
       return true
     }
-    await new Promise((r) => setTimeout(r, 200))
+    await new Promise((r: any) => setTimeout(r, 200))
   }
   return Boolean(connected && sock?.ws?.isOpen)
 }
 
 async function sendMessage(
-  contact,
-  message,
-  image = null,
-  sticker = null,
-  gif = null,
-  document = null,
-  statusContext = null,
-  quoted = null,
-  mediaOpts = null
+  contact: any,
+  message: any,
+  image: any = null,
+  sticker: any = null,
+  gif: any = null,
+  document: any = null,
+  statusContext: any = null,
+  quoted: any = null,
+  mediaOpts: any = null
 ) {
   const t0 = Date.now()
-  const stage = (label, extra = '') =>
+  const stage = (label: any, extra: any = '') =>
     momai.log(`[send] ${label}${extra ? ' ' + extra : ''} (t+${Date.now() - t0}ms)`)
 
   if (!sock || !connected) {
@@ -5086,7 +5086,7 @@ async function sendMessage(
         `sendMessage: destino "${contact}" ainda não resolvido (tentativa ${attempt}/${MAX_RESOLVE_RETRIES}); ` +
         `aguardando sync de contatos...`
       )
-      await new Promise((r) => setTimeout(r, attempt * 1500))
+      await new Promise((r: any) => setTimeout(r, attempt * 1500))
     }
   }
   console.log(`[PERF] sendMessage RESOLVE_JID_DONE contact="${contact}" -> "${jid}" total=${Date.now() - resolveStart}ms time=${Date.now() - t0}ms`)
@@ -5129,7 +5129,7 @@ async function sendMessage(
     momai.log(`[whatsapp] WebSocket closed; waiting for reconnect before sending to ${jid}`)
     stage('ws_wait', `start wsOpen=${wsOpen}`)
     while (Date.now() - wsWaitStart < waitMs) {
-      await new Promise((r) => setTimeout(r, 500))
+      await new Promise((r: any) => setTimeout(r, 500))
       if (!sock) {
         console.log(`[PERF] sendMessage WS_WAIT_ABORT jid=${jid} sock=null time=${Date.now() - t0}ms`)
         throw new Error(`WhatsApp reconectando; tente novamente em instantes (destino: "${contact}")`)
@@ -5187,7 +5187,7 @@ async function sendMessage(
         // por dígitos falhava e mensagens legítimas eram bloqueadas com
         // "Número não registrado". Resolve o LID de volta para o telefone
         // conhecido (waContacts) antes de comparar.
-        const entry = entries.find((r) => {
+        const entry = entries.find((r: any) => {
           if (!r) return false
           const rJid = String(r.jid || '').replace(/[^0-9]/g, '')
           const rLid = String(r.lid || '').replace(/[^0-9]/g, '')
@@ -5202,7 +5202,7 @@ async function sendMessage(
           )
         })
         const anyLidEntry =
-          entries.length > 0 && entries.some((r) => r && String(r.jid || '').endsWith('@lid'))
+          entries.length > 0 && entries.some((r: any) => r && String(r.jid || '').endsWith('@lid'))
         // O Baileys omite números não registrados da resposta, então consulta
         // concluída sem entrada = número inválido — EXCETO durante a janela de
         // sync de contatos (resposta `[]` transiente para números válidos) e
@@ -5227,7 +5227,7 @@ async function sendMessage(
           )
         }
       }
-    } catch (err) {
+    } catch (err: any) {
       if (err && err.message && err.message.includes('não registrado no WhatsApp')) {
         throw err
       }
@@ -5314,7 +5314,7 @@ async function sendMessage(
         if (isGroup) {
           await resetGroupSenderKeyMemory(jid)
         }
-        await new Promise((r) => setTimeout(r, delayMs))
+        await new Promise((r: any) => setTimeout(r, delayMs))
       }
     }
   }
@@ -5435,7 +5435,7 @@ async function sendMessage(
 }
 
 async function getPanelData() {
-  const validContacts = Object.values<any>(waContacts).filter((c) => c.phone && !c.id.endsWith('@g.us') && !c.id.endsWith('@lid'))
+  const validContacts = Object.values<any>(waContacts).filter((c: any) => c.phone && !c.id.endsWith('@g.us') && !c.id.endsWith('@lid'))
   return {
     connected,
     syncedContacts: validContacts.length,
@@ -5444,7 +5444,7 @@ async function getPanelData() {
 }
 
 let shuttingDown = false
-async function shutdownWorker(reason) {
+async function shutdownWorker(reason: any) {
   if (shuttingDown) return
   shuttingDown = true
   try {
@@ -5468,7 +5468,7 @@ async function shutdownWorker(reason) {
     // server reload, hot reload), never delete working plain files so Baileys
     // preserves its cryptographic Signal ratchets and never gets stuck in "Aguardando mensagem".
     const isDev = process.env.MOMAI_IS_DEV === '1' || process.env.NODE_ENV !== 'production'
-    await vaultAuthDir(authDir, { deletePlain: !isDev }).catch((err) =>
+    await vaultAuthDir(authDir, { deletePlain: !isDev }).catch((err: any) =>
       momai.log(`[whatsapp:worker] Auth vault failed: ${err.message}`)
     )
   } finally {
@@ -5518,12 +5518,12 @@ if (typeof process.send === 'function') {
  * generous enough for multi-attachment sends.
  */
 const recentSendsByContact = new Map()
-function _allowSend(contact) {
+function _allowSend(contact: any) {
   const key = String(contact || '').trim().toLowerCase()
   if (!key) return false
   const now = Date.now()
   const windowStart = now - SEND_RATE_WINDOW_MS
-  const timestamps = (recentSendsByContact.get(key) || []).filter((ts) => ts > windowStart)
+  const timestamps = (recentSendsByContact.get(key) || []).filter((ts: any) => ts > windowStart)
   if (timestamps.length >= SEND_RATE_MAX_PER_WINDOW) {
     recentSendsByContact.set(key, timestamps)
     return false
@@ -5538,7 +5538,7 @@ function _allowSend(contact) {
 }
 
 // IPC listener for tool execution from LLM
-process.on('message', async (msg) => {
+process.on('message', async (msg: any) => {
   if (msg.type === 'storage-response') {
     try {
       if (_storageResponseListener) _storageResponseListener(msg)
@@ -5589,13 +5589,13 @@ process.on('message', async (msg) => {
                   ? { id: args.quotedMessageId }
                   : null
           const sendWithStatus = (
-            contact,
-            text,
-            image = null,
-            sticker = null,
-            gif = null,
-            document = null,
-            mediaOpts = null
+            contact: any,
+            text: any,
+            image: any = null,
+            sticker: any = null,
+            gif: any = null,
+            document: any = null,
+            mediaOpts: any = null
           ) =>
             sendMessage(
               contact,
@@ -5654,7 +5654,7 @@ process.on('message', async (msg) => {
             // the agent mid-task after every send. Keep the send as a normal
             // tool result so the model can continue or wrap up on its own.
             result = buildSendSuccessResult(result)
-          } catch (err) {
+          } catch (err: any) {
             momai.log(
               `send_message FAILED: ${err.message} (t+${Date.now() - cmdStart}ms)`
             )
@@ -5761,7 +5761,7 @@ process.on('message', async (msg) => {
             try {
               const owa = await withTimeout(sock.onWhatsApp(jid), 4000, 'onWhatsApp timeout')
               const entries = Array.isArray(owa) ? owa : null
-              const entry = entries?.find((r) => r?.jid)
+              const entry = entries?.find((r: any) => r?.jid)
               if (entry?.jid && entry.jid !== jid) {
                 momai.log(`[send_voice_note] updating target JID from "${jid}" to canonical "${entry.jid}"`)
                 jid = entry.jid
@@ -5906,7 +5906,7 @@ process.on('message', async (msg) => {
             )
           )
 
-          const target = chatHistory.find((m) => m.id === messageId)
+          const target = chatHistory.find((m: any) => m.id === messageId)
 
           let isFromMe: boolean
           if (target && typeof target.rawKey?.fromMe === 'boolean') {
@@ -5958,7 +5958,7 @@ process.on('message', async (msg) => {
               cacheMessage(sent.key, sent.message)
             }
 
-            const target = chatHistory.find((m) => m.id === messageId)
+            const target = chatHistory.find((m: any) => m.id === messageId)
             if (target) {
               target.reactions = target.reactions || []
               const existingIdx = target.reactions.findIndex((r: any) => r.fromMe)
@@ -6014,13 +6014,13 @@ process.on('message', async (msg) => {
           }
 
           const allContacts = Object.values<any>(waContacts)
-            .filter((c) => {
+            .filter((c: any) => {
               if (!c?.id || typeof c.id !== 'string') return false
               if (c.id.endsWith('@g.us')) return false
               if (isChannelOrBroadcast(c.id)) return false
               return Boolean(c.phone || c.id.endsWith('@s.whatsapp.net'))
             })
-            .map((c) => ({
+            .map((c: any) => ({
               id: c.id,
               name: _resolveWaContactDisplayName(c, c.id),
               phone: c.phone || c.id.split('@')[0],
@@ -6031,7 +6031,7 @@ process.on('message', async (msg) => {
             }))
 
           const allGroups = Object.values<any>(waContacts)
-            .filter((c) => {
+            .filter((c: any) => {
               if (!c?.id || typeof c.id !== 'string') return false
               if (!c.id.endsWith('@g.us')) return false
               if (isChannelOrBroadcast(c.id)) return false
@@ -6048,7 +6048,7 @@ process.on('message', async (msg) => {
               }
               return true
             })
-            .map((c) => {
+            .map((c: any) => {
               const meta = groupMetaCache.get(c.id)?.data
               let canSend = true
               if (meta?.announce) {
@@ -6069,7 +6069,7 @@ process.on('message', async (msg) => {
                 canSend
               }
             })
-            .filter((g) => g.canSend)
+            .filter((g: any) => g.canSend)
 
           result = { contacts: allContacts, groups: allGroups }
           break
@@ -6079,7 +6079,7 @@ process.on('message', async (msg) => {
           if (!contactId) break
           const isDisabled = _isContactDisabled(contactId)
           if (isDisabled) {
-            disabledContacts = disabledContacts.filter((d) => {
+            disabledContacts = disabledContacts.filter((d: any) => {
               const dDigits = String(d).replace(/\D/g, '')
               const cDigits = String(contactId).replace(/\D/g, '')
               return !(
@@ -6105,14 +6105,14 @@ process.on('message', async (msg) => {
           }
           const jid = _normalizeContactId(raw)
           const digits = jid.split('@')[0].replace(/\D/g, '')
-          const matches = (d) => {
+          const matches = (d: any) => {
             const dd = String(d).replace(/\D/g, '')
             return d === raw || d === jid || (digits && dd && (dd.endsWith(digits) || digits.endsWith(dd)))
           }
 
           if (msg.payload.toolName === 'add_contact') {
             const before = disabledContacts.length
-            disabledContacts = disabledContacts.filter((d) => !matches(d))
+            disabledContacts = disabledContacts.filter((d: any) => !matches(d))
             const removedCount = before - disabledContacts.length
             await momai.storage.set(_getDisabledContactsKey(), disabledContacts)
             // Re-adicionar limpa o tombstone de conversa apagada (volta a aparecer)
@@ -6158,7 +6158,7 @@ process.on('message', async (msg) => {
           }
           const actions = Array.isArray(incoming)
             ? incoming.filter(
-              (a) =>
+              (a: any) =>
                 a &&
                 typeof a === 'object' &&
                 typeof a.target === 'string' &&
@@ -6179,7 +6179,7 @@ process.on('message', async (msg) => {
             let matchedContact = waContacts[rawContact] || waContacts[canonicalJid]
             if (!matchedContact && digits) {
               matchedContact = Object.values<any>(waContacts).find(
-                (c) => c.phone === digits || c.id?.split('@')[0] === digits || c.lid?.split('@')[0] === digits
+                (c: any) => c.phone === digits || c.id?.split('@')[0] === digits || c.lid?.split('@')[0] === digits
               )
             }
 
@@ -6251,11 +6251,11 @@ process.on('message', async (msg) => {
         case 'get_stats': {
           const allEntries = Object.values<any>(waContacts)
           const validContacts = allEntries.filter(
-            (c) => c.phone && !c.id.endsWith('@g.us') && !c.id.endsWith('@lid')
+            (c: any) => c.phone && !c.id.endsWith('@g.us') && !c.id.endsWith('@lid')
           )
           const syncedContactsCount = validContacts.length
           const monitoredContactsCount = allEntries.filter(
-            (c) => !_isContactDisabled(c.id)
+            (c: any) => !_isContactDisabled(c.id)
           ).length
 
           const hasCredentials = _hasSavedSession()
@@ -6333,7 +6333,7 @@ process.on('message', async (msg) => {
               if (fsSync.existsSync(authDir)) {
                 fsSync.rmSync(authDir, { recursive: true, force: true })
               }
-            } catch (err) {
+            } catch (err: any) {
               momai.log(`force-pairing wipe failed: ${err.message}`)
             }
             lastQr = null
@@ -6351,7 +6351,7 @@ process.on('message', async (msg) => {
           preventAutoReconnect = false
           isConnecting = false
           resetReconnectBackoff()
-          connect().catch((err) => momai.log(`request_qr connect failed: ${err.message}`))
+          connect().catch((err: any) => momai.log(`request_qr connect failed: ${err.message}`))
           result = { ok: true, pending: true, hasCredentials: false }
           break
         }
@@ -6370,17 +6370,17 @@ process.on('message', async (msg) => {
 
             const now = Date.now()
             const validContacts = Object.values<any>(waContacts).filter(
-              (c) => c.phone && !c.id.endsWith('@g.us')
+              (c: any) => c.phone && !c.id.endsWith('@g.us')
             )
 
-            const promises = validContacts.slice(0, 15).map(async (c) => {
+            const promises = validContacts.slice(0, 15).map(async (c: any) => {
               try {
                 const url = await withTimeout(sock.profilePictureUrl(c.id, 'image'), 2000)
                 if (url && waContacts[c.id]) {
                   waContacts[c.id].profilePicUrl = url
                   waContacts[c.id].profilePicCheckedAt = now
                 }
-              } catch (err) {
+              } catch (err: any) {
                 // Ignore profile picture fetch errors
               }
             })
@@ -6390,7 +6390,7 @@ process.on('message', async (msg) => {
           _scheduleWaContactsPersist()
 
           const total = Object.values<any>(waContacts).filter(
-            (c) => c.phone && !c.id.endsWith('@g.us') && !c.id.endsWith('@lid')
+            (c: any) => c.phone && !c.id.endsWith('@g.us') && !c.id.endsWith('@lid')
           ).length
           momai.sendEvent('contacts_synced', { count: total, isFinal: true })
           _notifyContactsUpdated()
@@ -6426,7 +6426,7 @@ process.on('message', async (msg) => {
           if (chatHistory.length === 0) {
             await loadChatHistory()
           }
-          const validHistory = chatHistory.filter((m) => {
+          const validHistory = chatHistory.filter((m: any) => {
             if (isNameDeleted([m.from, m.groupName, m.senderName], Number(m.timestamp) || 0)) return false
             const isMsgGroup = Boolean(m.isGroup || m.jid?.endsWith('@g.us'))
             if (isMsgGroup) {
@@ -6445,9 +6445,9 @@ process.on('message', async (msg) => {
           // semear o ledger interno de "últimas mensagens": se o localStorage do
           // page foi limpo, a exclusão continua valendo sem re-sync.
           const conversationTombstones = Object.entries(deletedConversations)
-            .filter(([key]) => !key.startsWith('msg_'))
-            .map(([tombstoneJid, deletedAt]) => ({ jid: tombstoneJid, deletedAt: Number(deletedAt) || 0 }))
-            .filter((tombstone) => tombstone.deletedAt > 0)
+            .filter(([key]: any) => !key.startsWith('msg_'))
+            .map(([tombstoneJid, deletedAt]: any) => ({ jid: tombstoneJid, deletedAt: Number(deletedAt) || 0 }))
+            .filter((tombstone: any) => tombstone.deletedAt > 0)
           result = {
             history: validHistory.slice(0, 200).map(enrichHistoryEntry),
             deletedConversations: conversationTombstones
@@ -6463,7 +6463,7 @@ process.on('message', async (msg) => {
           const targetStandard = resolveStandardJid(rawJid) || rawJid
           const rawDigits = rawJid.split('@')[0].replace(/\D/g, '')
 
-          const unDeletedHistory = chatHistory.filter((m) => {
+          const unDeletedHistory = chatHistory.filter((m: any) => {
             if (isNameDeleted([m.from, m.groupName, m.senderName], Number(m.timestamp) || 0)) return false
             const isMsgGroup = Boolean(m.isGroup || m.jid?.endsWith('@g.us'))
             if (isMsgGroup) {
@@ -6480,7 +6480,7 @@ process.on('message', async (msg) => {
           })
 
           const filtered = rawJid
-            ? unDeletedHistory.filter((m) => {
+            ? unDeletedHistory.filter((m: any) => {
               const jid = String(m.jid || '')
               const senderJid = String(m.senderJid || '')
               const replyJid = String(m.replyJid || '')
@@ -6539,13 +6539,13 @@ process.on('message', async (msg) => {
           if (fsSync.existsSync(stickerDir)) {
             stickersList = fsSync
               .readdirSync(stickerDir)
-              .filter((f) => f.endsWith('.webp'))
-              .map((f) => {
+              .filter((f: any) => f.endsWith('.webp'))
+              .map((f: any) => {
                 const stat = fsSync.statSync(path.join(stickerDir, f))
                 return { name: f, mtime: stat.mtimeMs }
               })
-              .sort((a, b) => b.mtime - a.mtime)
-              .map((item) => item.name)
+              .sort((a: any, b: any) => b.mtime - a.mtime)
+              .map((item: any) => item.name)
           }
           result = { ok: true, stickers: stickersList }
           break
@@ -6775,18 +6775,18 @@ process.on('message', async (msg) => {
 
 
           const before = chatHistory.length
-          chatHistory = chatHistory.filter((m) => {
+          chatHistory = chatHistory.filter((m: any) => {
             const isMsgGroup = Boolean(m.isGroup || m.jid?.endsWith('@g.us'))
             const mJid = m.jid || ''
             const mReply = m.replyJid || ''
             if (isGroupChat || isMsgGroup) {
               if (targetJids.has(mJid) || targetJids.has(mReply)) return false
-              if ([...targetJids].some((target) => _isSameChat(target, mJid) || _isSameChat(target, mReply))) return false
+              if ([...targetJids].some((target: any) => _isSameChat(target, mJid) || _isSameChat(target, mReply))) return false
               return true
             }
             const mSender = m.senderJid || ''
             if (targetJids.has(mJid) || targetJids.has(mSender) || targetJids.has(mReply)) return false
-            if ([...targetJids].some((target) => _isSameChat(target, mJid) || _isSameChat(target, mSender) || _isSameChat(target, mReply))) return false
+            if ([...targetJids].some((target: any) => _isSameChat(target, mJid) || _isSameChat(target, mSender) || _isSameChat(target, mReply))) return false
             return true
           })
           const deleted = before - chatHistory.length
@@ -6794,7 +6794,7 @@ process.on('message', async (msg) => {
 
           const legacySources = [
             ...new Set([_currentPhone ? _getChatHistoryKey() : null, CHAT_HISTORY_KEY].filter(Boolean))
-          ].map((key) => ({
+          ].map((key: any) => ({
             key,
             phone: key === CHAT_HISTORY_KEY ? null : _currentPhone || null
           }))
@@ -6836,7 +6836,7 @@ process.on('message', async (msg) => {
               let participant = item.participant || item.senderJid
 
               if (!msgId) {
-                const match = chatHistory.find((m) => {
+                const match = chatHistory.find((m: any) => {
                   const isTarget =
                     _isSameChat(m.jid, rawJid) ||
                     _isSameChat(m.senderJid, rawJid) ||
@@ -6906,7 +6906,7 @@ process.on('message', async (msg) => {
 
           // 3. Remove matching messages from in-memory chatHistory
           const before = chatHistory.length
-          chatHistory = chatHistory.filter((m) => {
+          chatHistory = chatHistory.filter((m: any) => {
             if (m.id && deleteKeys.has(m.id)) return false
             const mKey = `${m.jid}_${m.timestamp}`
             if (deleteKeys.has(mKey)) return false
@@ -6942,7 +6942,7 @@ process.on('message', async (msg) => {
             const vaulted = await vaultAuthDir(authDir)
             await flushPersistedChatHistory()
             result = { ok: true, reEncrypted, vaulted, count: chatHistory.length }
-          } catch (err) {
+          } catch (err: any) {
             momai.log(`flush_credentials failed: ${err.message}`)
             result = { ok: false, error: err.message }
           }
@@ -6950,14 +6950,14 @@ process.on('message', async (msg) => {
         case 'get_avatars': {
           const jids = Array.isArray(msg.payload.args?.jids) ? msg.payload.args.jids : []
           const force = msg.payload.args?.force === true
-          const unique: any[] = [...new Set(jids.filter((j) => typeof j === 'string' && j.includes('@')))]
-          const avatars = {}
+          const unique: any[] = [...new Set(jids.filter((j: any) => typeof j === 'string' && j.includes('@')))]
+          const avatars: Record<string, string> = {}
           // Bounded parallelism (4): sequential fetches with 300ms pacing
           // turned every page into seconds of phone roundtrips.
           await _mapWithConcurrency(
             unique,
             4,
-            async (jid) => {
+            async (jid: any) => {
               avatars[jid] = await ensureAvatarForJid(jid, { force })
             }
           )
@@ -6976,7 +6976,7 @@ process.on('message', async (msg) => {
           const unique: string[] = [
             ...new Set<string>(
               (rawJids as unknown[]).filter(
-                (j): j is string =>
+                (j: any): j is string =>
                   typeof j === 'string' && j.includes('@') && !j.endsWith('@g.us')
               )
             )
@@ -6992,14 +6992,14 @@ process.on('message', async (msg) => {
           })
           // Se acabamos de assinar e ainda não temos dados em memória, aguarda brevemente (até 600ms)
           // a chegada da stanza assíncrona do WhatsApp para responder com dados frescos
-          if (sock && connected && subscribed.length > 0 && unique.some((jid) => !_findPresenceEntry(jid))) {
+          if (sock && connected && subscribed.length > 0 && unique.some((jid: any) => !_findPresenceEntry(jid))) {
             const startWait = Date.now()
             while (Date.now() - startWait < 600) {
-              if (unique.every((jid) => _findPresenceEntry(jid))) break
-              await new Promise((r) => setTimeout(r, 80))
+              if (unique.every((jid: any) => _findPresenceEntry(jid))) break
+              await new Promise((r: any) => setTimeout(r, 80))
             }
           }
-          const presences = {}
+          const presences: Record<string, { online: any; lastSeen: any }> = {}
           for (const jid of unique) {
             // `_presencePayload` re-applies the rules: nunca devolve campo proibido.
             const payload = _presencePayload(jid)
@@ -7043,7 +7043,7 @@ process.on('message', async (msg) => {
             try {
               meta = await withTimeout(sock.groupMetadata(groupJid), 5000)
               if (meta) groupMetaCache.set(groupJid, { data: meta, fetchedAt: Date.now() })
-            } catch (e) {
+            } catch (e: any) {
               momai.log(`[presence] groupMetadata ${groupJid}: ${e?.message || e}`)
               meta = cachedMeta?.data || null
             }
@@ -7058,7 +7058,7 @@ process.on('message', async (msg) => {
           // Assina o grupo inteiro e renova as assinaturas periodicamente:
           // assinaturas podem expirar em silêncio e aí a contagem cai.
           await _subscribePresence(participants, { limit: 250, minAgeMs: PRESENCE_RESUBSCRIBE_MS })
-          const presences = {}
+          const presences: Record<string, { online: any; lastSeen: any }> = {}
           let online = 0
           for (const jid of participants) {
             const payload = _presencePayload(jid)
@@ -7167,12 +7167,12 @@ process.on('message', async (msg) => {
           if (sock) {
             try {
               await sock.logout()
-            } catch (e) {
+            } catch (e: any) {
               momai.log(`disconnect logout: ${e.message}`)
             }
             try {
               sock.end(undefined)
-            } catch (e) {
+            } catch (e: any) {
               momai.log(`disconnect end: ${e.message}`)
             }
             sock = null
@@ -7184,7 +7184,7 @@ process.on('message', async (msg) => {
             if (fsSync.existsSync(authDir)) {
               fsSync.rmSync(authDir, { recursive: true, force: true })
             }
-          } catch (err) {
+          } catch (err: any) {
             momai.log(`disconnect session wipe failed: ${err.message}`)
           }
           // Reset internal session state (contacts, history, socket refs)
@@ -7254,7 +7254,7 @@ process.on('message', async (msg) => {
         }
         default: {
           // Voice command via "responda": reply to last contact
-          const lastIncoming = chatHistory.find((m) => m.direction === 'incoming')
+          const lastIncoming = chatHistory.find((m: any) => m.direction === 'incoming')
           const cmdContent = String(msg.payload?.content || '')
             .toLowerCase()
             .trim()
@@ -7285,9 +7285,9 @@ process.on('message', async (msg) => {
           break
         }
       }
-      process.send({ type: 'response', requestId: msg.requestId, result })
-    } catch (err) {
-      process.send({
+      process.send?.({ type: 'response', requestId: msg.requestId, result })
+    } catch (err: any) {
+      process.send?.({
         type: 'response',
         requestId: msg.requestId,
         result: { ok: false, error: err.message }
@@ -7296,7 +7296,7 @@ process.on('message', async (msg) => {
   }
 })
 
-main().catch((err) => {
+main().catch((err: any) => {
   momai.log(`Fatal error: ${err.message}`)
   process.exit(1)
 })

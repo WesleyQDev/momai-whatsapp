@@ -2,25 +2,13 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { API_BASE, flush, sdkMocks } from './helpers/panel'
 
-const sdkMocks = vi.hoisted(() => ({
-  apiPost: vi.fn(),
-  llmComplete: vi.fn()
-}))
 
-vi.mock('momai:sdk', () => ({
-  default: {
-    api: { post: (...args: unknown[]) => sdkMocks.apiPost(...args) },
-    llm: { complete: (...args: unknown[]) => sdkMocks.llmComplete(...args) },
-    i18n: { getLocale: () => 'pt-BR' },
-    media: { url: (_extensionId: string, file: string) => `/extensions/momai-whatsapp/${file}` }
-  }
-}))
 
 import WhatsAppNotificationCard from '../src/panel'
 import { __emitExtensionEvent, __resetExtensionEvents } from './stubs/momai-events'
 
-const API_BASE = 'http://127.0.0.1:8050'
 const JID = '5511999999999@s.whatsapp.net'
 const MSG_ID = 'MSG-STATUS-1'
 const NOW_SEC = Math.floor(Date.now() / 1000)
@@ -28,13 +16,6 @@ const NOW_SEC = Math.floor(Date.now() / 1000)
 let container: HTMLDivElement
 let root: Root
 
-async function flush(): Promise<void> {
-  for (let i = 0; i < 6; i += 1) {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    })
-  }
-}
 
 describe('Live message status updates in overlay', () => {
   beforeEach(() => {

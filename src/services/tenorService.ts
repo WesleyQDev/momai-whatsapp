@@ -33,7 +33,7 @@ export async function searchGifs(query: string, limit = 20): Promise<GifItem[]> 
   // 1. Backend tool do worker da extensão (fonte principal, sem chave no app).
   try {
     const base = getApiBaseUrl()
-    const token = (window as any)?.api?.getSessionToken?.() || ''
+    const token = window.api?.getSessionToken?.() || ''
     const { signal, clear } = withFetchTimeout()
     try {
       const res = await fetch(`${base}/extensions/momai-whatsapp/command`, {

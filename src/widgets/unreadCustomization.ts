@@ -26,7 +26,7 @@ export function translateWidget(key: string): string {
   try {
     if (typeof window !== 'undefined') {
       const raw =
-        (window as any).__MOMAI_LOCALE__ || localStorage.getItem('momai_locale') || 'pt-BR'
+        window.__MOMAI_LOCALE__ || localStorage.getItem('momai_locale') || 'pt-BR'
       if (typeof raw === 'string' && raw in DICTIONARIES) locale = raw
     }
   } catch {}

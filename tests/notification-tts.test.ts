@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+// @ts-expect-error -- legacy CommonJS module uses module.exports, not ES exports
 import utils from '../worker-utils'
 
 const { stripEmojis, isOnlyEmojiMessage, isPhoneNumberString, getNotificationTtsText } =

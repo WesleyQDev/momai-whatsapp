@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../services/api'
-import { useExtensionEvents } from './useExtensionEvents'
+import { useExtensionEvents, type ExtensionEvent } from './useExtensionEvents'
 
 /** Presence fields exposed by the worker after the privacy rules are applied. */
 export interface PresenceInfo {
@@ -105,7 +105,7 @@ export function usePresence(jids: string[]): UsePresenceResult {
 
   useExtensionEvents({
     onEvent: useCallback(
-      (event: any) => {
+      (event: ExtensionEvent) => {
         if (event?.eventType === 'presence_privacy_updated') {
           // As regras mudaram: o worker reavalia o cache, então limpamos o
           // estado local e pedimos o recorte novo.
@@ -121,7 +121,9 @@ export function usePresence(jids: string[]): UsePresenceResult {
           return
         }
         if (event?.eventType !== 'presence_update') return
-        const eventJid = typeof event.data?.jid === 'string' ? event.data.jid : ''
+        const data = event.data
+        if (!data) return
+        const eventJid = typeof data.jid === 'string' ? data.jid : ''
         if (!eventJid) return
         const eventDigits = eventJid.replace(/\D/g, '')
         setPresences((prev) => {
@@ -135,9 +137,9 @@ export function usePresence(jids: string[]): UsePresenceResult {
           }
           for (const key of targetKeys) {
             const current: PresenceInfo = { ...next[key] }
-            if (typeof event.data.online === 'boolean') current.online = event.data.online
-            if (typeof event.data.lastSeen === 'number' || event.data.lastSeen === null) {
-              current.lastSeen = event.data.lastSeen
+            if (typeof data.online === 'boolean') current.online = data.online
+            if (typeof data.lastSeen === 'number' || data.lastSeen === null) {
+              current.lastSeen = data.lastSeen
             }
             next[key] = current
           }
@@ -215,7 +217,7 @@ export function useGroupPresence(groupJid: string | null): UseGroupPresenceResul
 
   useExtensionEvents({
     onEvent: useCallback(
-      (event: any) => {
+      (event: ExtensionEvent) => {
         if (event?.eventType === 'presence_privacy_updated') {
           setParticipants({})
           void refresh()

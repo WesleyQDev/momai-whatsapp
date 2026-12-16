@@ -10,8 +10,8 @@ export type { ContextMenuOption, ContextMenuProps }
 
 export default function ContextMenu(props: ContextMenuProps): React.ReactElement | null {
   const Comp =
-    (sdk as any)?.ContextMenu ||
-    (typeof window !== 'undefined' && (window as any).MomAISDK?.ContextMenu) ||
+    sdk.ContextMenu ||
+    (typeof window !== 'undefined' && window.MomAISDK?.ContextMenu) ||
     SdkContextMenu
 
   if (typeof Comp === 'function') {

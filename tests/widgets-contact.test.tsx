@@ -2,18 +2,9 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { API_BASE, flush, sdkMocks } from './helpers/panel'
 
-const postMock = vi.hoisted(() => vi.fn())
 
-vi.mock('momai:sdk', () => ({
-  default: {
-    i18n: { getLocale: () => 'pt-BR' },
-    media: { url: (extensionId: string, file: string) => `/extensions/${extensionId}/${file}` },
-    api: {
-      post: (...args: unknown[]) => (postMock as (...a: unknown[]) => unknown)(...args)
-    }
-  }
-}))
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import WhatsappUnreadWidget from '../src/widgets/unread'
@@ -53,14 +44,6 @@ function seedHistory(): void {
 let container: HTMLDivElement
 let root: Root
 
-async function flush(): Promise<void> {
-  for (let i = 0; i < 5; i++) {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    })
-  }
-}
-
 async function mount(element: React.ReactElement): Promise<void> {
   await act(async () => {
     root.render(element)
@@ -69,12 +52,11 @@ async function mount(element: React.ReactElement): Promise<void> {
 }
 
 beforeEach(() => {
-  ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   localStorage.clear()
   __resetExtensionEvents()
   seedHistory()
-  postMock.mockReset()
-  postMock.mockImplementation(async (_path: unknown, body: any) => {
+  sdkMocks.apiPost.mockReset()
+  sdkMocks.apiPost.mockImplementation(async (_path: unknown, body: any) => {
     if (body?.toolName === 'get_stats') return { data: { connected: true, totalMessages: 5 } }
     if (body?.toolName === 'get_history') return { data: { history: serverHistory } }
     if (body?.toolName === 'get_avatars') return { data: { avatars: {} } }

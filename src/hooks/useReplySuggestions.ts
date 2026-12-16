@@ -4,18 +4,22 @@ import {
   createReplySuggestionCache,
   generateReplySuggestions,
   replySuggestionCacheKey,
-  type ReplySuggestionContext
+  type ReplySuggestionApi,
+  type ReplySuggestionContext,
+  type ReplySuggestionLlm
 } from '../services/replySuggestions'
 
 const cache = createReplySuggestionCache()
 
 // The overlay may expose only the minimal SDK shim (api/events/overlay) instead
 // of the full SDK on `window.MomAISDK`. Resolve both surfaces at call time.
-function resolveSdkSurfaces(): { llm: any; api: any } {
-  const globalSdk =
-    typeof window !== 'undefined' ? (window as unknown as { MomAISDK?: any }).MomAISDK : null
-  const source = globalSdk || (sdk as any) || {}
-  return { llm: source?.llm ?? null, api: source?.api ?? null }
+function resolveSdkSurfaces(): {
+  llm: ReplySuggestionLlm | null
+  api: ReplySuggestionApi | undefined
+} {
+  const globalSdk = typeof window !== 'undefined' ? window.MomAISDK : null
+  const source = globalSdk || sdk
+  return { llm: source.llm ?? null, api: source.api ?? undefined }
 }
 
 export interface UseReplySuggestionsOptions extends ReplySuggestionContext {

@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { useExtensionEvents } from '../../hooks/useExtensionEvents'
+import { useExtensionEvents, type ExtensionEvent } from '../../hooks/useExtensionEvents'
 
 // Same message-arrival events the main page reloads history on.
 // Widgets always stay live, including while the Home is in edit mode:
@@ -22,7 +22,7 @@ const RELOAD_EVENT_TYPES = new Set([
  */
 export function useWidgetLiveSignal(): number {
   const [signal, setSignal] = useState(0)
-  const handleEvent = useCallback((event: any) => {
+  const handleEvent = useCallback((event: ExtensionEvent) => {
     if (event?.eventType && RELOAD_EVENT_TYPES.has(String(event.eventType))) {
       setSignal((prev) => prev + 1)
     }

@@ -19,11 +19,16 @@ interface ShareProps {
     text?: string
     url?: string
     files?: Array<{ name: string; path?: string; dataUrl?: string; mimeType?: string }>
-    [key: string]: any
+    [key: string]: unknown
   }
   onClose: () => void
   onBack: () => void
   onSuccess?: () => void
+}
+
+interface ShareHistoryEntry {
+  jid?: string
+  replyJid?: string
 }
 
 interface ContactItem {
@@ -78,7 +83,7 @@ export default function WhatsAppShareCard({
         const base = getApiBaseUrl()
         if (!base) return
 
-        const token = (window as any)?.api?.getSessionToken?.() || ''
+        const token = window.api?.getSessionToken?.() || ''
         const [contactsRes, historyRes] = await Promise.all([
           fetch(`${base}/extensions/momai-whatsapp/command`, {
             method: 'POST',
@@ -116,9 +121,13 @@ export default function WhatsAppShareCard({
           )
         }
 
-        const rawContacts = Array.isArray(contactsRes?.contacts) ? contactsRes.contacts : []
-        const rawGroups = Array.isArray(contactsRes?.groups) ? contactsRes.groups : []
-        const combined: ContactItem[] = [...rawContacts, ...rawGroups].filter((c: any) => {
+        const rawContacts: ContactItem[] = Array.isArray(contactsRes?.contacts)
+          ? (contactsRes.contacts as ContactItem[])
+          : []
+        const rawGroups: ContactItem[] = Array.isArray(contactsRes?.groups)
+          ? (contactsRes.groups as ContactItem[])
+          : []
+        const combined: ContactItem[] = [...rawContacts, ...rawGroups].filter((c) => {
           if (!c?.id || isExcludedJid(c.id)) return false
           if (c.canSend === false) return false
           return true
@@ -127,7 +136,10 @@ export default function WhatsAppShareCard({
         // Map recent conversations order from history
         const recentOrder = new Map<string, number>()
         let rank = 0
-        for (const msg of historyRes?.history || []) {
+        const historyEntries: ShareHistoryEntry[] = Array.isArray(historyRes?.history)
+          ? (historyRes.history as ShareHistoryEntry[])
+          : []
+        for (const msg of historyEntries) {
           const jid = msg.replyJid || msg.jid
           if (jid && !recentOrder.has(jid)) {
             recentOrder.set(jid, rank)
@@ -234,7 +246,7 @@ export default function WhatsAppShareCard({
       const base = getApiBaseUrl()
       if (!base) throw new Error('Servidor da extensão não encontrado.')
 
-      const args: Record<string, any> = {
+      const args: { contact: string; message: string; image?: string } = {
         contact: target,
         message: message.trim()
       }
@@ -251,7 +263,7 @@ export default function WhatsAppShareCard({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-Session-Token': (window as any)?.api?.getSessionToken?.() || ''
+          'X-Session-Token': window.api?.getSessionToken?.() || ''
         },
         body: JSON.stringify({
           toolName: 'send_message',
@@ -259,7 +271,7 @@ export default function WhatsAppShareCard({
         })
       })
 
-      const resData = await res.json().catch(() => null)
+      const resData = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null
       if (res.ok && resData?.ok !== false) {
         setSentSuccess(true)
         setTimeout(() => {
@@ -268,8 +280,8 @@ export default function WhatsAppShareCard({
       } else {
         setErrorMessage(resData?.error || 'Não foi possível enviar a mensagem no WhatsApp.')
       }
-    } catch (err: any) {
-      setErrorMessage(err?.message || 'Erro ao comunicar com o WhatsApp.')
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Erro ao comunicar com o WhatsApp.')
     } finally {
       setSending(false)
     }

@@ -7,10 +7,9 @@ import sdk from 'momai:sdk'
  */
 export function getApiBaseUrl(): string {
   const fromHost =
-    (window as any)?.momaiAPI?.getApiBaseUrl?.() ||
-    (window as any)?.api?.getApiBaseUrl?.()
+    window.momaiAPI?.getApiBaseUrl?.() || window.api?.getApiBaseUrl?.()
   if (fromHost) return String(fromHost).replace(/\/+$/, '')
-  const fromSdk = (sdk as any)?.API_URL
+  const fromSdk = sdk.API_URL
   if (fromSdk) return String(fromSdk).replace(/\/+$/, '')
   return 'http://127.0.0.1:8050'
 }

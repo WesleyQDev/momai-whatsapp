@@ -2,6 +2,7 @@ import { api } from '../../services/api'
 import { resolveUnreadJid } from '../../utils/chatJid'
 import { mergeHistoryWithServer, toUnixSeconds, getDeletedNamesMap, isDeletedByName } from '../../utils/historySync'
 import { isMessageHiddenByLedger, loadRecentConversations } from '../../utils/recentConversations'
+import type { ExtensionEventData } from '../../hooks/useExtensionEvents'
 
 export interface WidgetHistoryMessage {
   jid: string
@@ -33,6 +34,8 @@ interface HistoryResponse {
     imageDataUri?: string
   }>
 }
+
+type HistoryItem = NonNullable<HistoryResponse['history']>[number]
 
 interface StatsResponse {
   ok?: boolean
@@ -70,15 +73,18 @@ export function readCachedWidgetHistory(): WidgetHistoryMessage[] {
     if (!raw) return []
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
-    return parsed
-      .filter((item) => item && typeof (item as any).jid === 'string')
-      .map((item: any) => mapHistoryItem(item))
+    return (parsed as unknown[])
+      .filter((item): item is HistoryItem => {
+        if (!item || typeof item !== 'object') return false
+        return typeof (item as { jid?: unknown }).jid === 'string'
+      })
+      .map((item) => mapHistoryItem(item))
   } catch {
     return []
   }
 }
 
-function mapHistoryItem(item: NonNullable<HistoryResponse['history']>[number]): WidgetHistoryMessage {
+function mapHistoryItem(item: HistoryItem): WidgetHistoryMessage {
   const jid = String(item.jid ?? '')
   return {
     jid,
@@ -103,7 +109,7 @@ export async function fetchRecentHistory(limit = 20): Promise<WidgetHistoryMessa
     toolName: 'get_history',
     args: {}
   })
-  const data = (res as any)?.data ?? res
+  const data = (res.data ?? res) as HistoryResponse
   const history = (data?.history ?? []) as NonNullable<HistoryResponse['history']>
   return history
     .map((item) => mapHistoryItem(item))
@@ -186,7 +192,10 @@ export function groupLatestByConversation(
  * the server history answer is stale or empty. Returns null when the
  * payload carries nothing renderable (e.g. `message_sent` has no text).
  */
-export function mapEventToWidgetMessage(eventType: string, data: any): WidgetHistoryMessage | null {
+export function mapEventToWidgetMessage(
+  eventType: string,
+  data: ExtensionEventData | null | undefined
+): WidgetHistoryMessage | null {
   if (!data || typeof data !== 'object') return null
   if (eventType === 'message_sent') return null
   const jid = String(data.contactJid || data.senderJid || data.contact || '')
@@ -220,7 +229,7 @@ export async function fetchAvatars(jids: string[]): Promise<Record<string, strin
     toolName: 'get_avatars',
     args: { jids: unique }
   })
-  const data = (res as any)?.data ?? res
+  const data = (res.data ?? res) as { avatars?: Record<string, unknown> }
   const avatars = data?.avatars
   if (!avatars || typeof avatars !== 'object') return {}
   const result: Record<string, string> = {}
@@ -235,10 +244,9 @@ export async function fetchConnection(): Promise<{ connected: boolean; totalMess
     toolName: 'get_stats',
     args: {}
   })
-  const data = (res as any)?.data ?? res
-  const stats = data as StatsResponse
+  const data = (res.data ?? res) as StatsResponse
   return {
-    connected: Boolean((stats as any)?.connected ?? true),
-    totalMessages: Number((stats as any)?.totalMessages ?? 0)
+    connected: Boolean(data?.connected ?? true),
+    totalMessages: Number(data?.totalMessages ?? 0)
   }
 }

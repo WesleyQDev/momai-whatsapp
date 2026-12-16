@@ -1,5 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
-import {
+// @ts-expect-error -- legacy CommonJS module uses module.exports, not ES exports
+import utils from '../worker-utils'
+
+const {
   CONTACTS_COLLECTION,
   loadContacts,
   syncContacts,
@@ -7,7 +10,7 @@ import {
   fetchContactPage,
   searchContacts,
   mapWithConcurrency
-} from '../worker-utils'
+} = utils as any
 
 function stubMomai(options: { declared?: string[]; legacy?: Record<string, any>; rows?: any[] } = {}) {
   const declared = new Set(options.declared ?? [CONTACTS_COLLECTION])

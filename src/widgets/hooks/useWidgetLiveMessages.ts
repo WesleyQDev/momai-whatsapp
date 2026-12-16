@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { useExtensionEvents } from '../../hooks/useExtensionEvents'
+import { useExtensionEvents, type ExtensionEvent } from '../../hooks/useExtensionEvents'
 import { mapEventToWidgetMessage, type WidgetHistoryMessage } from '../services/widgetApi'
 
 const LIVE_MESSAGE_EVENT_TYPES = new Set([
@@ -18,7 +18,7 @@ const LIVE_MESSAGE_EVENT_TYPES = new Set([
 export function useWidgetLiveMessages(): WidgetHistoryMessage[] {
   const [live, setLive] = useState<WidgetHistoryMessage[]>([])
   const handleEvent = useCallback(
-    (event: any) => {
+    (event: ExtensionEvent) => {
       const type = String(event?.eventType || '')
       if (!LIVE_MESSAGE_EVENT_TYPES.has(type)) return
       const message = mapEventToWidgetMessage(type, event?.data)

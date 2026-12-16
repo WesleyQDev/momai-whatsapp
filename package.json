@@ -10,8 +10,9 @@
     "build": "node build.mjs",
     "watch": "node build.mjs --watch",
     "package": "node ../package-extension.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.runtime.json",
-    "test": "vitest run"
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.runtime.json && tsc --noEmit -p tsconfig.tests.json",
+    "test": "vitest run",
+    "coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "6.17.16",
@@ -28,8 +29,11 @@
   },
   "devDependencies": {
     "@heroicons/react": "^2.2.0",
+    "@types/node": "^22.20.8",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitest/coverage-v8": "2.1.9",
     "esbuild": "^0.24.0",
     "happy-dom": "^20.14.5",
     "qrcode": "^1.5.4",

@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+// @ts-expect-error -- legacy CommonJS module uses module.exports, not ES exports
 import * as runtimeModule from '../runtime'
 import manifest from '../manifest.json'
 

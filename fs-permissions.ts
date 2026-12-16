@@ -5,7 +5,7 @@
 
 const fs = require('fs')
 
-function secureWriteFileSync(path, data) {
+function secureWriteFileSync(path: string, data: string | Buffer) {
   fs.writeFileSync(path, data)
   try {
     fs.chmodSync(path, 0o600)
@@ -14,7 +14,7 @@ function secureWriteFileSync(path, data) {
   }
 }
 
-async function secureWriteFile(path, data) {
+async function secureWriteFile(path: string, data: string | Buffer) {
   await fs.promises.writeFile(path, data)
   try {
     fs.chmodSync(path, 0o600)
