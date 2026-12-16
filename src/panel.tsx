@@ -16,12 +16,22 @@ const FallbackInput = (props: any) => {
   return <input {...rest} />
 }
 const AutoInput = (sdk as any)?.AutocompleteInput || FallbackInput
-class FallbackHistoryStore {
-  constructor(public namespace: string, public maxEntries = 500) { }
-  load() { return [] }
-  save() { }
-}
-const ScopedHistoryStore = (sdk as any)?.ScopedHistoryStore || FallbackHistoryStore
+import ContactAvatar from './components/ContactAvatar'
+import MessageBubble from './components/MessageBubble'
+import { DocumentCard, CustomAudioPlayer } from './components/MessageMedia'
+import type { HistoryLine } from './types/chat'
+import {
+  getAudioUrl,
+  getStickerUrl,
+  getImageUrl,
+  getVideoUrl,
+  resolveGifUrl
+} from './utils/mediaUrls'
+import {
+  formatHistoryTime,
+  isDifferentDay,
+  isMediaPlaceholder
+} from './utils/messageDisplay'
 import { useExtensionEvents } from './hooks/useExtensionEvents'
 import { isSameChat } from './utils/chatJid'
 import { useI18n } from './hooks/useI18n'
@@ -71,320 +81,11 @@ const formatFileSize = (bytes?: number): string => {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-const isDirectUrl = (url: unknown): boolean => isSafeMediaUrl(url)
-
-const getAudioUrl = (filename: unknown): string => {
-  if (typeof filename !== 'string' || !filename || filename === 'true') return ''
-  if (isDirectUrl(filename)) return filename
-  if (filename.includes('/') || filename.includes('\\') || filename.includes(':')) return ''
-  const base = tryGetApiBaseUrl()
-  if (!base) return ''
-  return `${base}${sdk.media.url(EXTENSION_ID, `audio/${encodeURIComponent(filename)}`)}`
-}
-
-const getStickerUrl = (filename: unknown): string => {
-  if (typeof filename !== 'string' || !filename || filename === 'true') return ''
-  if (isDirectUrl(filename)) return filename
-  if (filename.includes('/') || filename.includes('\\') || filename.includes(':')) return ''
-  const base = tryGetApiBaseUrl()
-  if (!base) return ''
-  return `${base}${sdk.media.url(EXTENSION_ID, `stickers/${encodeURIComponent(filename)}`)}`
-}
-
-const getImageUrl = (filename: unknown): string => {
-  if (typeof filename !== 'string' || !filename || filename === 'true') return ''
-  if (isDirectUrl(filename)) return filename
-  if (filename.includes('/') || filename.includes('\\') || filename.includes(':')) return ''
-  const base = tryGetApiBaseUrl()
-  if (!base) return ''
-  return `${base}${sdk.media.url(EXTENSION_ID, `images/${encodeURIComponent(filename)}`)}`
-}
-
-const getVideoUrl = (filename: unknown): string => {
-  if (typeof filename !== 'string' || !filename || filename === 'true') return ''
-  if (isDirectUrl(filename)) return filename
-  if (filename.includes('/') || filename.includes('\\') || filename.includes(':')) return ''
-  const base = tryGetApiBaseUrl()
-  if (!base) return ''
-  return `${base}${sdk.media.url(EXTENSION_ID, `videos/${encodeURIComponent(filename)}`)}`
-}
-
-// Placeholder texts used for media messages without a caption (both locales).
-const isMediaPlaceholder = (text: string): boolean =>
-  text === '🎙️ Áudio' ||
-  text === '🎙️ Audio' ||
-  text === '📷 Foto' ||
-  text === '📷 Photo' ||
-  text === '📄 Documento' ||
-  text === '📄 Document' ||
-  text === '🎥 Vídeo' ||
-  text === '🎥 Video' ||
-  text === '[GIF]' ||
-  text === '[Sticker]'
-
-const isGifUrl = (text?: unknown): boolean => {
-  if (typeof text !== 'string' || !text) return false
-  const t = text.trim()
-  return (
-    /^(https?:\/\/|data:image\/gif|data:video\/mp4)[^\s]+\.(gif|mp4)(\?[^\s]*)?$/i.test(t) ||
-    /^(https?:\/\/media[0-9]*\.giphy\.com\/[^\s]+|https?:\/\/nekos\.best\/api\/v2\/[^\s]+|https?:\/\/tenor\.com\/[^\s]+)/i.test(t)
-  )
-}
-
-function getOnlyEmojiCount(text?: string | null): number | null {
-  if (!text) return null
-  const trimmed = text.trim()
-  if (!trimmed) return null
-
-  // NOTE: sem flag `g` no teste por grapheme — `RegExp.test` com `g` é
-  // stateful (lastIndex avança) e fazia "😀😀" ou "😂🤣😅" retornarem null.
-  const emojiTest = /(\u00a9|\u00ae|[\u2000-\u3300]|\ud83c[\ud000-\udfff]|\ud83d[\ud000-\udfff]|\ud83e[\ud000-\udfff]|\p{Extended_Pictographic})/u
-  const emojiGlobal = /(\u00a9|\u00ae|[\u2000-\u3300]|\ud83c[\ud000-\udfff]|\ud83d[\ud000-\udfff]|\ud83e[\ud000-\udfff]|\p{Extended_Pictographic})/gu
-
-  try {
-    const segmenter = new (Intl as any).Segmenter('en', { granularity: 'grapheme' })
-    const graphemes = Array.from(segmenter.segment(trimmed))
-      .map((s: any) => s.segment.trim())
-      .filter(Boolean)
-    if (graphemes.length === 0 || graphemes.length > 3) return null
-
-    for (const g of graphemes) {
-      if (!emojiTest.test(g)) return null
-      if (/[a-zA-Z0-9]/i.test(g) && !g.includes('\u20e3')) return null
-    }
-    return graphemes.length
-  } catch {
-    const cleaned = trimmed.replace(/\s+/g, '')
-    const matches = cleaned.match(emojiGlobal)
-    if (!matches) return null
-    if (cleaned.replace(emojiGlobal, '').length === 0 && matches.length <= 3) {
-      return matches.length
-    }
-    return null
-  }
-}
-
 type MediaItem = {
   key: string
   kind: 'image' | 'document'
   file: string
   name: string
-}
-
-function MediaThumbnail({
-  src,
-  alt,
-  size = 'md',
-  onOpen,
-  timestampOverlay
-}: {
-  src: string
-  alt: string
-  size?: 'md' | 'sm'
-  onOpen: () => void
-  timestampOverlay?: React.ReactNode
-}) {
-  const { t } = useI18n()
-  const imgClass =
-    size === 'sm'
-      ? 'w-20 h-20 object-cover rounded-[11px] drop-shadow-sm select-none pointer-events-auto hover:scale-105 transition-transform cursor-pointer'
-      : 'w-40 h-40 sm:w-48 sm:h-48 object-cover rounded-[13px] drop-shadow-sm select-none pointer-events-auto hover:scale-[1.02] transition-transform cursor-pointer'
-  const safeSrc = isSafeMediaUrl(src) ? src : ''
-  if (!safeSrc) return null
-  return (
-    <div className="relative shrink-0 group/thumb">
-      <img
-        src={safeSrc}
-        alt={alt}
-        className={imgClass}
-        loading="lazy"
-        onClick={onOpen}
-        onDoubleClick={onOpen}
-        title={t('panel.photo_click')}
-      />
-      {timestampOverlay && (
-        <div className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/50 backdrop-blur-xs text-[10px] font-normal text-white/95 flex items-center gap-1 shadow-xs pointer-events-none select-none z-10">
-          {timestampOverlay}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function VideoThumbnail({
-  src,
-  alt,
-  size = 'md',
-  onOpen,
-  timestampOverlay
-}: {
-  src: string
-  alt: string
-  size?: 'md' | 'sm'
-  onOpen: () => void
-  timestampOverlay?: React.ReactNode
-}) {
-  const { t } = useI18n()
-  const containerClass =
-    size === 'sm'
-      ? 'w-20 h-20 rounded-[11px] drop-shadow-sm select-none pointer-events-auto hover:scale-105 transition-transform cursor-pointer'
-      : 'w-40 h-40 sm:w-48 sm:h-48 rounded-[13px] drop-shadow-sm select-none pointer-events-auto hover:scale-[1.02] transition-transform cursor-pointer'
-  const safeSrc = isSafeMediaUrl(src) ? src : ''
-  if (!safeSrc) return null
-  return (
-    <div className="relative shrink-0 group/thumb" onClick={onOpen} title={t('panel.video_click')}>
-      <video
-        src={safeSrc}
-        preload="metadata"
-        muted
-        playsInline
-        className={`${containerClass} object-cover rounded-[inherit]`}
-      />
-      <div className="absolute inset-0 flex items-center justify-center bg-black/30 rounded-[inherit] opacity-80 group-hover/thumb:opacity-100 transition-opacity pointer-events-none">
-        <svg className="w-10 h-10 text-white drop-shadow-lg" viewBox="0 0 24 24" fill="currentColor">
-          <path d="M8 5v14l11-7z" />
-        </svg>
-      </div>
-      {timestampOverlay && (
-        <div className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/50 backdrop-blur-xs text-[10px] font-normal text-white/95 flex items-center gap-1 shadow-xs pointer-events-none select-none z-10">
-          {timestampOverlay}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function GifThumbnail({
-  src,
-  alt = 'GIF',
-  size = 'md',
-  onOpen,
-  timestampOverlay
-}: {
-  src: string
-  alt?: string
-  size?: 'md' | 'sm'
-  onOpen: () => void
-  timestampOverlay?: React.ReactNode
-}) {
-  const { t } = useI18n()
-  const safeSrc = isSafeGifUrl(src) ? src : ''
-  const isVideo =
-    safeSrc.endsWith('.mp4') ||
-    safeSrc.includes('.mp4?') ||
-    safeSrc.includes('/mp4') ||
-    safeSrc.startsWith('data:video/')
-  const containerClass =
-    size === 'sm'
-      ? 'w-24 h-24 sm:w-28 sm:h-28 rounded-[11px] drop-shadow-xs select-none pointer-events-auto hover:scale-105 transition-transform cursor-pointer relative overflow-hidden bg-black/10'
-      : 'w-44 h-44 sm:w-52 sm:h-52 rounded-[13px] drop-shadow-xs select-none pointer-events-auto hover:scale-[1.01] transition-transform cursor-pointer relative overflow-hidden bg-black/10'
-  if (!safeSrc) return null
-
-  return (
-    <div className={containerClass} onClick={onOpen} title={t('panel.gif_click')}>
-      {isVideo ? (
-        <video
-          src={safeSrc}
-          autoPlay
-          loop
-          muted
-          playsInline
-          className="w-full h-full object-cover rounded-[inherit]"
-        />
-      ) : (
-        <img
-          src={safeSrc}
-          alt={alt}
-          loading="lazy"
-          className="w-full h-full object-cover rounded-[inherit]"
-        />
-      )}
-      <div className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-black/60 backdrop-blur-xs text-[10px] font-bold text-white uppercase tracking-wider select-none pointer-events-none shadow-xs z-10">
-        GIF
-      </div>
-      {timestampOverlay && (
-        <div className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/50 backdrop-blur-xs text-[10px] font-normal text-white/95 flex items-center gap-1 shadow-xs pointer-events-none select-none z-10">
-          {timestampOverlay}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function StickerImg({
-  src,
-  onOpen
-}: {
-  src: string
-  onOpen: () => void
-}) {
-  const { t } = useI18n()
-  const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    setFailed(false)
-  }, [src])
-  const safeSrc = isSafeMediaUrl(src) ? src : ''
-  if (!safeSrc || failed) {
-    return (
-      <div
-        className="w-28 h-28 sm:w-36 sm:h-36 flex flex-col items-center justify-center gap-1 rounded-xl bg-input/40 border border-border/40 select-none cursor-pointer hover:scale-105 transition-transform"
-        onClick={onOpen}
-        title={t('panel.sticker_unavailable')}
-      >
-        <span className="text-4xl leading-none" aria-hidden="true">
-          🏷️
-        </span>
-        <span className="text-[10px] text-text-muted font-medium">{t('panel.sticker_label')}</span>
-      </div>
-    )
-  }
-  return (
-    <img
-      src={safeSrc}
-      alt="Sticker"
-      className="w-28 h-28 sm:w-36 sm:h-36 object-contain drop-shadow-sm select-none pointer-events-auto hover:scale-105 transition-transform cursor-pointer"
-      loading="lazy"
-      onClick={onOpen}
-      onError={() => setFailed(true)}
-      title={t('panel.sticker_click')}
-    />
-  )
-}
-
-
-function DocumentCard({
-  file,
-  name,
-  opening,
-  onOpen
-}: {
-  file: string
-  name: string
-  opening: boolean
-  onOpen: () => void
-}) {
-  const { t } = useI18n()
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      disabled={opening}
-      className="mt-1 flex items-center gap-2 max-w-full w-full rounded-lg bg-input/80 border border-border/40 px-3 py-2 hover:bg-white/10 transition-colors text-left cursor-pointer disabled:opacity-60 min-w-0 overflow-hidden"
-      title={t('panel.document_click')}
-    >
-      <span className="text-lg shrink-0" aria-hidden="true">
-        📄
-      </span>
-      <span className="flex-1 min-w-0 overflow-hidden">
-        <span className="block text-xs font-medium text-text truncate max-w-full" title={name}>
-          {name}
-        </span>
-        <span className="block text-[10px] text-text-muted">
-          {opening ? t('panel.opening') : t('panel.document_click')}
-        </span>
-      </span>
-    </button>
-  )
 }
 
 function OverlayImagePreview({
@@ -623,43 +324,6 @@ function useOpenDocument() {
     }
   }, [t])
   return { openDocument, openingFile, docError }
-}
-
-type HistoryLine = {
-  id?: string
-  stanzaId?: string
-  direction: 'incoming' | 'outgoing'
-  text: string
-  timestamp: number
-  status?: number | string
-  from?: string
-  senderJid?: string
-  audio?: string
-  sticker?: string
-  image?: string
-  document?: string
-  documentName?: string
-  video?: string
-  gif?: string
-  isGif?: boolean
-  viewOnce?: boolean
-  ephemeral?: boolean
-  reactions?: { text: string; fromMe?: boolean }[]
-  quoted?: {
-    id?: string
-    text?: string
-    from?: string
-    senderJid?: string
-    timestamp?: number
-    image?: string
-    video?: string
-    audio?: string
-    document?: string
-    documentName?: string
-    sticker?: string
-    gif?: string
-    isGif?: boolean
-  }
 }
 
 type Participant = {
@@ -956,11 +620,6 @@ function appendHistoryLine(prev: HistoryLine[], line: HistoryLine): HistoryLine[
   return [...prev, line]
 }
 
-const formatHistoryTime = (ts: number, locale = 'pt-BR') => {
-  const ms = ts > 1e12 ? ts : ts * 1000
-  return new Date(ms).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
-}
-
 /**
  * Human label for a presence snapshot already filtered by the worker. Returns
  * null when there is nothing the user is allowed to see, so callers keep the
@@ -1017,241 +676,12 @@ const formatDateSeparator = (
   })
 }
 
-const isDifferentDay = (ts1: number, ts2: number): boolean => {
-  const ms1 = ts1 > 1e12 ? ts1 : ts1 * 1000
-  const ms2 = ts2 > 1e12 ? ts2 : ts2 * 1000
-  const d1 = new Date(ms1)
-  const d2 = new Date(ms2)
-  return (
-    d1.getFullYear() !== d2.getFullYear() ||
-    d1.getMonth() !== d2.getMonth() ||
-    d1.getDate() !== d2.getDate()
-  )
-}
-
-const formatSeconds = (sec: number) => {
-  if (isNaN(sec) || !isFinite(sec) || sec < 0) return '0:00'
-  const m = Math.floor(sec / 60)
-  const s = Math.floor(sec % 60)
-  return `${m}:${s < 10 ? '0' : ''}${s}`
-}
-
-function CustomAudioPlayer({ src }: { src: string }) {
-  const { t } = useI18n()
-  const audioRef = useRef<HTMLAudioElement | null>(null)
-  const [isPlaying, setIsPlaying] = useState(false)
-  const [currentTime, setCurrentTime] = useState(0)
-  const [duration, setDuration] = useState(0)
-  const [playbackRate, setPlaybackRate] = useState(1)
-
-  useEffect(() => {
-    const audio = audioRef.current
-    // A new voice note reuses the same <audio> node: reset playback UI and
-    // element state instead of showing the previous audio's time/rate/playing.
-    setIsPlaying(false)
-    setCurrentTime(0)
-    setDuration(0)
-    setPlaybackRate(1)
-    if (audio) {
-      try {
-        audio.pause()
-        audio.currentTime = 0
-        audio.playbackRate = 1
-      } catch { }
-    }
-    if (!audio) return
-
-    const handleTimeUpdate = () => setCurrentTime(audio.currentTime)
-    const handleLoadedMetadata = () => setDuration(audio.duration || 0)
-    const handleEnded = () => {
-      setIsPlaying(false)
-      setCurrentTime(0)
-    }
-    const handlePause = () => setIsPlaying(false)
-    const handlePlay = () => setIsPlaying(true)
-
-    audio.addEventListener('timeupdate', handleTimeUpdate)
-    audio.addEventListener('loadedmetadata', handleLoadedMetadata)
-    audio.addEventListener('durationchange', handleLoadedMetadata)
-    audio.addEventListener('ended', handleEnded)
-    audio.addEventListener('pause', handlePause)
-    audio.addEventListener('play', handlePlay)
-
-    return () => {
-      audio.removeEventListener('timeupdate', handleTimeUpdate)
-      audio.removeEventListener('loadedmetadata', handleLoadedMetadata)
-      audio.removeEventListener('durationchange', handleLoadedMetadata)
-      audio.removeEventListener('ended', handleEnded)
-      audio.removeEventListener('pause', handlePause)
-      audio.removeEventListener('play', handlePlay)
-    }
-  }, [src])
-
-  const togglePlay = () => {
-    const audio = audioRef.current
-    if (!audio) return
-    if (isPlaying) {
-      audio.pause()
-    } else {
-      audio.play().catch((err) => console.warn('[CustomAudioPlayer] play error:', err))
-    }
-  }
-
-  const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const audio = audioRef.current
-    if (!audio) return
-    const newTime = Number(e.target.value)
-    audio.currentTime = newTime
-    setCurrentTime(newTime)
-  }
-
-  const toggleSpeed = (e: React.MouseEvent) => {
-    e.stopPropagation()
-    const nextRate = playbackRate === 1 ? 1.5 : playbackRate === 1.5 ? 2 : 1
-    setPlaybackRate(nextRate)
-    if (audioRef.current) {
-      audioRef.current.playbackRate = nextRate
-    }
-  }
-
-  const progress = duration > 0 ? (currentTime / duration) * 100 : 0
-
-  return (
-    <div className="w-full max-w-full min-w-0 mt-1 flex flex-col gap-1.5 p-2 rounded-lg bg-input border border-border/50 select-none overflow-hidden">
-      <audio ref={audioRef} src={src} preload="metadata" />
-      <div className="flex items-center gap-2.5">
-        <button
-          type="button"
-          onClick={togglePlay}
-          className="p-1 rounded-md text-text hover:text-accent active:scale-95 transition-colors shrink-0 cursor-pointer focus:outline-none"
-          title={isPlaying ? t('media.pause_audio') : t('media.play_audio')}
-          aria-label={isPlaying ? t('media.pause_audio') : t('media.play_audio')}
-        >
-          {isPlaying ? <PauseIcon className="w-5 h-5" /> : <PlayIcon className="w-5 h-5 ml-0.5" />}
-        </button>
-
-        <div className="flex-1 flex flex-col justify-center gap-1.5 min-w-0">
-          <div className="relative w-full flex items-center h-3">
-            <input
-              type="range"
-              min={0}
-              max={duration || 1}
-              step={0.1}
-              value={currentTime}
-              onChange={handleSeek}
-              className="w-full h-1 rounded-full appearance-none bg-text/15 cursor-pointer accent-text focus:outline-none"
-              style={{
-                background: `linear-gradient(to right, rgb(var(--text-primary)) ${progress}%, rgb(var(--text-primary) / 0.15) ${progress}%)`
-              }}
-            />
-          </div>
-          <div className="flex items-center justify-between text-[10px] text-text-muted font-medium px-0.5 leading-none">
-            <span>{formatSeconds(currentTime)}</span>
-            <span>{formatSeconds(duration)}</span>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={toggleSpeed}
-          className="text-[10px] px-1.5 py-0.5 rounded font-bold text-text-muted hover:text-text bg-text/5 hover:bg-text/10 transition-colors shrink-0 cursor-pointer"
-          title={t('media.playback_speed')}
-        >
-          {playbackRate}x
-        </button>
-      </div>
-    </div>
-  )
-}
-
 const VOICE_LABEL_KEYS: Record<string, string> = {
   listening: 'voice.listening',
   detected: 'voice.detected',
   complete: 'voice.complete',
   error: 'voice.error',
   timeout: 'voice.timeout'
-}
-
-const getAvatarColor = (id: string) => {
-  let hash = 0
-  const str = id || 'default'
-  for (let i = 0; i < str.length; i++) {
-    hash = str.charCodeAt(i) + ((hash << 5) - hash)
-  }
-  const hue = Math.abs(hash) % 360
-  return `hsl(${hue}, 55%, 40%)`
-}
-
-const getInitials = (name: string): string => {
-  if (!name || typeof name !== 'string') return ''
-  const clean = name.replace(/[^\p{L}\p{N}\s]/gu, '').trim()
-  if (!clean || /^\d+$/.test(clean)) return ''
-  const parts = clean.split(/\s+/)
-  if (parts.length >= 2) {
-    return (parts[0][0] + parts[1][0]).toUpperCase()
-  }
-  return parts[0].slice(0, 1).toUpperCase()
-}
-
-function ContactAvatar({
-  src,
-  name,
-  id,
-  onOpenImage
-}: {
-  src?: string | null
-  name: string
-  id: string
-  onOpenImage?: (src: string) => void
-}) {
-  const safeSrc = isSafeAvatarUrl(src) ? (src as string) : null
-  const [stableSrc, setStableSrc] = useState<string | null>(safeSrc)
-  const prevIdRef = useRef<string>(id)
-
-  useEffect(() => {
-    if (id !== prevIdRef.current) {
-      prevIdRef.current = id
-      setStableSrc(safeSrc)
-      return
-    }
-    setStableSrc(safeSrc)
-  }, [safeSrc, id])
-
-  if (stableSrc) {
-    return (
-      <img
-        key={stableSrc}
-        src={stableSrc}
-        alt={name}
-        onError={() => setStableSrc((prev) => (prev === src ? null : prev))}
-        className="w-10 h-10 rounded-full object-cover shrink-0 cursor-pointer hover:opacity-80 transition-opacity"
-        onClick={(e) => {
-          e.stopPropagation()
-          if (onOpenImage) onOpenImage(stableSrc)
-        }}
-      />
-    )
-  }
-
-  const initials = getInitials(name)
-  if (initials) {
-    const color = getAvatarColor(id)
-    return (
-      <div
-        className="w-10 h-10 rounded-full flex items-center justify-center text-text font-semibold text-sm shrink-0"
-        style={{ backgroundColor: color }}
-      >
-        {initials}
-      </div>
-    )
-  }
-
-  const isPhone = /^[+\d\s().-]*$/.test(name)
-  return (
-    <div className="w-10 h-10 rounded-full bg-input/40 border border-border/40 flex items-center justify-center text-lg shrink-0">
-      {isPhone ? '📱' : '👤'}
-    </div>
-  )
 }
 
 export default function WhatsAppNotificationCard({ data }: { data: any }) {
@@ -1540,7 +970,6 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
     message: HistoryLine
   } | null>(null)
 
-  const [hoveredMessageKey, setHoveredMessageKey] = useState<string | null>(null)
   const [reactionPicker, setReactionPicker] = useState<{
     x: number
     y: number
@@ -1985,7 +1414,14 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   const historyScrollRef = useRef<HTMLDivElement>(null)
   const abortRef = useRef<AbortController | null>(null)
   const interactionGenRef = useRef(0)
-  const waHistoryStore = useMemo(() => new ScopedHistoryStore('whatsapp:chat', 500), [])
+  // Only data URLs explicitly attached by the local user may be rendered as
+  // inline media; URLs coming from messages/events are never trusted.
+  const localAttachmentUrlsRef = useRef<Set<string>>(new Set())
+  const rememberLocalAttachmentUrl = useCallback((url: unknown) => {
+    if (typeof url === 'string' && url.startsWith('data:')) {
+      localAttachmentUrlsRef.current.add(url)
+    }
+  }, [])
 
   const beginUserSend = useCallback(() => {
     interactionGenRef.current += 1
@@ -2021,7 +1457,6 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
     setDeleteConfirmTarget(null)
     setSelectedMessageKeys([])
     setIsSelectionMode(false)
-    setHoveredMessageKey(null)
     setHighlightedMessageKey(null)
     setSelectedImageUrl(null)
     setSelectedStickerUrl(null)
@@ -2099,6 +1534,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
           (window as any)?.momaiAPI?.readClipboard?.())
         if (result?.ok) {
           if (result.type === 'image' && result.dataUrl) {
+            rememberLocalAttachmentUrl(result.dataUrl)
             setPastedImages((prev) => [...prev, result.dataUrl as string])
             setSendError('')
             inputRef.current?.focus()
@@ -2128,6 +1564,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
             reader.onload = (loadEv) => {
               const dataUrl = loadEv.target?.result as string
               if (dataUrl) {
+                rememberLocalAttachmentUrl(dataUrl)
                 setPastedImages((prev) => [...prev, dataUrl])
                 setSendError('')
                 inputRef.current?.focus()
@@ -2174,6 +1611,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
         reader.onload = (loadEv) => {
           const dataUrl = loadEv.target?.result as string
           if (dataUrl) {
+            rememberLocalAttachmentUrl(dataUrl)
             setPastedImages((prev) => [...prev, dataUrl])
             setSendError('')
             inputRef.current?.focus()
@@ -2183,7 +1621,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
         return
       }
     }
-  }, [])
+  }, [rememberLocalAttachmentUrl])
 
   const handleSelectFiles = useCallback((files: FileList | File[]) => {
     if (!files || files.length === 0) return
@@ -2194,6 +1632,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
       reader.onload = (loadEv) => {
         const dataUrl = loadEv.target?.result as string
         if (!dataUrl) return
+        rememberLocalAttachmentUrl(dataUrl)
         if (isImage) {
           setPastedImages((prev) => [...prev, dataUrl])
         } else {
@@ -2213,7 +1652,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
       }
       reader.readAsDataURL(file)
     }
-  }, [])
+  }, [rememberLocalAttachmentUrl])
 
   const [isDraggingOver, setIsDraggingOver] = useState(false)
 
@@ -2233,7 +1672,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
       const match = html.match(/src=["'](.*?)["']/i)
       if (match && match[1]) {
         const src = match[1]
-        if (isSafeMediaUrl(src)) {
+        if (src.startsWith('data:image/') || src.startsWith('http')) {
+          rememberLocalAttachmentUrl(src)
           setPastedImages((prev) => [...prev, src])
           setSendError('')
           inputRef.current?.focus()
@@ -2244,11 +1684,12 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
 
     const text = e.dataTransfer?.getData('text/plain')
     if (text && /\.(png|jpe?g|webp|gif|svg)(\?.*)?$/i.test(text.trim())) {
+      rememberLocalAttachmentUrl(text.trim())
       setPastedImages((prev) => [...prev, text.trim()])
       setSendError('')
       inputRef.current?.focus()
     }
-  }, [handleSelectFiles])
+  }, [handleSelectFiles, rememberLocalAttachmentUrl])
 
   const handleToggleParticipants = useCallback(async () => {
     if (showParticipants) {
@@ -2404,6 +1845,52 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
       }).catch(() => { })
     } catch { }
   }, [contactJid])
+
+  const resolveImageUrl = useCallback(
+    (filename: string) => getImageUrl(filename, localAttachmentUrlsRef.current),
+    []
+  )
+  const resolveVideoUrl = useCallback(
+    (filename: string) => getVideoUrl(filename, localAttachmentUrlsRef.current),
+    []
+  )
+  const findLineById = useCallback((id: string) => messageById.get(id), [messageById])
+  const handleReplyToLine = useCallback((line: HistoryLine) => {
+    setReplyingTo(line)
+    inputRef.current?.focus()
+  }, [])
+  const handleOpenMessageMenu = useCallback((x: number, y: number, line: HistoryLine) => {
+    setMessageContextMenu({ x, y, message: line })
+  }, [])
+  const handleOpenReactionPicker = useCallback((x: number, y: number, line: HistoryLine) => {
+    setReactionPicker({ x: Math.max(12, x), y: Math.max(12, y), message: line })
+  }, [])
+  const handleOpenImageUrl = useCallback((url: string) => {
+    if (!url) return
+    if (!showHistoryView) notifyConversationRead()
+    setSelectedImageUrl(url)
+  }, [showHistoryView, notifyConversationRead])
+  const handleOpenVideoUrl = useCallback((url: string) => {
+    if (!url) return
+    if (!showHistoryView) notifyConversationRead()
+    setSelectedVideoUrl(url)
+  }, [showHistoryView, notifyConversationRead])
+  const handleOpenStickerUrl = useCallback((url: string) => {
+    if (!url) return
+    if (!showHistoryView) notifyConversationRead()
+    setSelectedStickerUrl(url)
+  }, [showHistoryView, notifyConversationRead])
+  const handleOpenDocumentLine = useCallback((line: HistoryLine) => {
+    if (!line.document) return
+    if (!showHistoryView) notifyConversationRead()
+    openDocument(line.document, line.documentName || line.document)
+  }, [showHistoryView, notifyConversationRead, openDocument])
+  const handleScrollToQuote = useCallback(
+    (quoted?: HistoryLine['quoted']) => {
+      scrollToQuotedMessage(quoted)
+    },
+    [scrollToQuotedMessage]
+  )
 
   const dismissAfterEngagement = useCallback(() => {
     notifyConversationRead()
@@ -2746,9 +2233,6 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
     ) => {
       const targetJid = activeRecipient.jid
       const body = text?.trim() || ''
-      if (body) {
-        waHistoryStore.save(body)
-      }
       if (
         (!body && imagesToSend.length === 0 && documentsToSend.length === 0) ||
         gen !== interactionGenRef.current
@@ -3113,6 +2597,18 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
   const pinnedMenuKey = pinnedContextMenu
     ? messageIdentity(pinnedContextMenu.message, activeChatJid)
     : ''
+  const statusVideoUrl = data?.video ? getVideoUrl(data.video) : ''
+  const statusImageUrl = data?.image ? getImageUrl(data.image) : ''
+  const statusStickerUrl = data?.sticker ? getStickerUrl(data.sticker) : ''
+  const statusAudioUrl = data?.audio ? getAudioUrl(data.audio) : ''
+  const replyingImageUrl =
+    replyingTo && typeof replyingTo.image === 'string' && replyingTo.image && replyingTo.image !== 'true'
+      ? resolveImageUrl(replyingTo.image)
+      : ''
+  const replyingStickerUrl =
+    replyingTo && typeof replyingTo.sticker === 'string' && replyingTo.sticker && replyingTo.sticker !== 'true'
+      ? getStickerUrl(replyingTo.sticker)
+      : ''
 
   return (
     <>
@@ -3245,6 +2741,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                   name={activeRecipient.name}
                   id={activeRecipient.jid}
                   onOpenImage={setSelectedImageUrl}
+                  preservePreviousSrc
+                  variant="panel"
                 />
               </div>
 
@@ -3394,6 +2892,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                             name={p.name}
                             id={p.id}
                             onOpenImage={setSelectedImageUrl}
+                            preservePreviousSrc
+                            variant="panel"
                           />
                           {groupPresenceByJid[p.id]?.online === true && (
                             <span
@@ -3552,37 +3052,6 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                             const senderDisplayName =
                               line.from || (activeRecipient.isGroup ? 'Participante' : contact)
 
-                            const isGifMsg = Boolean(
-                              line.isGif ||
-                              line.gif ||
-                              (line.video && (line.isGif || isGifUrl(line.video) || line.text === '[GIF]')) ||
-                              (line.image && isGifUrl(line.image)) ||
-                              isGifUrl(line.text)
-                            )
-                            const onlyEmojiCount =
-                              !line.quoted &&
-                                !line.audio &&
-                                !line.image &&
-                                !line.video &&
-                                !line.document &&
-                                !line.sticker &&
-                                !line.gif &&
-                                !line.isGif
-                                ? getOnlyEmojiCount(line.text)
-                                : null
-                            const isOnlyEmojiMsg = Boolean(onlyEmojiCount !== null)
-                            const isStickerMsg = Boolean(
-                              line.sticker && !line.quoted && (!line.text || isMediaPlaceholder(line.text))
-                            )
-                            const isPureMedia = Boolean(
-                              !line.quoted &&
-                              (isStickerMsg ||
-                                isOnlyEmojiMsg ||
-                                (isGifMsg && (!line.text || isMediaPlaceholder(line.text) || isGifUrl(line.text))) ||
-                                (line.video && (!line.text || isMediaPlaceholder(line.text))) ||
-                                (line.image && (!line.text || isMediaPlaceholder(line.text))))
-                            )
-
                             return (
                               <Fragment key={lineKey}>
                                 {isNewDay && (
@@ -3595,513 +3064,48 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                     </span>
                                   </div>
                                 )}
-                                <div
-                                  onMouseEnter={() => setHoveredMessageKey(lineKey)}
-                                  onMouseLeave={() => setHoveredMessageKey((cur) => cur === lineKey ? null : cur)}
-                                  className={`group/row relative flex items-center gap-2 w-full ${isOutgoing ? 'justify-end' : 'justify-start'
-                                    } ${isSameSenderAsPrev ? 'mt-1' : 'mt-2.5'}`}
-                                >
-                                  {isOutgoing && !isSelectionMode && !isStickerMsg && !isOnlyEmojiMsg && (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation()
-                                        const rect = e.currentTarget.getBoundingClientRect()
-                                        setReactionPicker({
-                                          x: Math.max(12, rect.left - 180),
-                                          y: Math.max(12, rect.top - 54),
-                                          message: line
-                                        })
-                                      }}
-                                      style={{
-                                        opacity: hoveredMessageKey === lineKey ? 1 : 0,
-                                        pointerEvents: hoveredMessageKey === lineKey ? 'auto' : 'none',
-                                        transition: 'opacity 0.15s ease'
-                                      }}
-                                      className="p-1 rounded-full bg-card/90 hover:bg-card text-text-muted hover:text-text border border-border/60 shadow-xs cursor-pointer shrink-0 self-center hover:scale-110 active:scale-95"
-                                      title={t('panel.react_emoji')}
-                                      aria-label={t('panel.react_emoji')}
-                                    >
-                                      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                        <circle cx="12" cy="12" r="10" />
-                                        <path d="M8 14s1.5 2 4 2 4-2 4-2" />
-                                        <line x1="9" y1="9" x2="9.01" y2="9" strokeWidth="3" />
-                                        <line x1="15" y1="9" x2="15.01" y2="9" strokeWidth="3" />
-                                      </svg>
-                                    </button>
-                                  )}
-                                  {isSelectionMode && (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation()
-                                        toggleSelectMessage(lineKey)
-                                      }}
-                                      className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${selectedMessageKeys.includes(lineKey)
-                                          ? 'bg-accent border-accent text-card'
-                                          : 'border-border/60 bg-input/40 hover:border-accent/60'
-                                        }`}
-                                      aria-label={t('panel.select_message')}
-                                    >
-                                      {selectedMessageKeys.includes(lineKey) && (
-                                        <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                                          <polyline points="20 6 9 17 4 12" />
-                                        </svg>
-                                      )}
-                                    </button>
-                                  )}
-                                  <div
-                                    className={`flex flex-col ${isOutgoing ? 'items-end self-end' : 'items-start self-start'
-                                      } max-w-[85%] min-w-0`}
-                                    style={{ maxWidth: isSelectionMode ? 'calc(85% - 2rem)' : '85%' }}
-                                  >
-                                    {showSenderName && (
-                                      <span className="text-[11px] font-semibold mb-1 px-1 select-text text-accent truncate max-w-full">
-                                        {senderDisplayName}
-                                      </span>
-                                    )}
-                                    <div
-                                      id={lineDomId}
-                                      data-msg-key={lineKey}
-                                      data-msg-id={historyLineStanzaId(line) || undefined}
-                                      data-msg-ts={line.timestamp}
-                                      onClick={() => {
-                                        if (isSelectionMode) {
-                                          toggleSelectMessage(lineKey)
-                                        }
-                                      }}
-                                      onDoubleClick={(e) => {
-                                        e.stopPropagation()
-                                        if (!isSelectionMode) {
-                                          setReplyingTo(line)
-                                          inputRef.current?.focus()
-                                        }
-                                      }}
-                                      onContextMenu={(e) => {
-                                        e.preventDefault()
-                                        e.stopPropagation()
-                                        setMessageContextMenu({ x: e.clientX, y: e.clientY, message: line })
-                                      }}
-                                      className={`group/bubble relative select-text flex flex-col max-w-full min-w-0 transition-all ${isStickerMsg || isOnlyEmojiMsg
-                                          ? 'bg-transparent border-transparent shadow-none p-0 overflow-visible'
-                                          : `rounded-lg shadow-xs border overflow-hidden ${isPureMedia ? 'p-[2px] gap-0' : 'px-2.5 py-1.5 gap-1'
-                                          } ${selectedMessageKeys.includes(lineKey)
-                                            ? 'ring-2 ring-accent/60 bg-accent/20'
-                                            : highlightedMessageKey === lineKey
-                                              ? 'ring-2 ring-accent shadow-md animate-pulse'
-                                              : ''
-                                          } ${getChatBubbleClasses(isOutgoing)}`
-                                        }`}
-                                      style={
-                                        isStickerMsg || isOnlyEmojiMsg
-                                          ? { wordBreak: 'break-word', overflowWrap: 'anywhere' }
-                                          : {
-                                            ...getChatBubbleStyle(isOutgoing),
-                                            wordBreak: 'break-word',
-                                            overflowWrap: 'anywhere'
-                                          }
-                                      }
-                                    >
-                                      {/* Quick context menu button on hover (like WhatsApp Web) */}
-                                      {!isSelectionMode && !isStickerMsg && !isOnlyEmojiMsg && (
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation()
-                                            const rect = e.currentTarget.getBoundingClientRect()
-                                            setMessageContextMenu({ x: rect.left, y: rect.bottom + 4, message: line })
-                                          }}
-                                          style={{
-                                            opacity: hoveredMessageKey === lineKey ? 1 : 0,
-                                            pointerEvents: hoveredMessageKey === lineKey ? 'auto' : 'none',
-                                            transition: 'opacity 0.15s ease'
-                                          }}
-                                          className={`absolute top-1 right-1.5 p-0.5 rounded-full z-20 cursor-pointer shadow-xs ${isOutgoing
-                                              ? 'bg-black/30 hover:bg-black/50 text-white'
-                                              : 'bg-card/80 hover:bg-card text-text border border-border/50'
-                                            }`}
-                                          title={t('panel.message_options')}
-                                        >
-                                          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                                            <polyline points="6 9 12 15 18 9" />
-                                          </svg>
-                                        </button>
-                                      )}
-
-                                      {/* Bloco de citação no padrão do WhatsApp Web (igual nos dois overlays) */}
-                                      {line.quoted && (
-                                        <QuotedMessage
-                                          quoted={line.quoted}
-                                          isOutgoing={isOutgoing}
-                                          youLabel={youLabel}
-                                          contactName={
-                                            activeRecipient.isGroup
-                                              ? undefined
-                                              : activeRecipient.name || contact
-                                          }
-                                          findLine={(id) => messageById.get(id)}
-                                          replyLabel={t('page.reply')}
-                                          onOpenQuote={() => scrollToQuotedMessage(line.quoted)}
-                                          getImageUrl={getImageUrl}
-                                        />
-                                      )}
-
-                                      {(() => {
-                                        const isGifMsg = Boolean(
-                                          line.isGif ||
-                                          line.gif ||
-                                          (line.video && (line.isGif || isGifUrl(line.video) || line.text === '[GIF]')) ||
-                                          (line.image && isGifUrl(line.image)) ||
-                                          isGifUrl(line.text)
-                                        )
-                                        const gifStr = typeof line.gif === 'string' ? line.gif : ''
-                                        const gifUrlResolved =
-                                          (gifStr
-                                            ? isDirectUrl(gifStr)
-                                              ? gifStr
-                                              : gifStr.endsWith('.mp4') || gifStr.includes('.mp4?') || gifStr.includes('/mp4')
-                                                ? getVideoUrl(gifStr)
-                                                : getImageUrl(gifStr)
-                                            : '') ||
-                                          (line.video && isGifMsg ? getVideoUrl(line.video) : '') ||
-                                          (line.image && isGifMsg ? getImageUrl(line.image) : '') ||
-                                          (isGifUrl(line.text) ? line.text.trim() : '')
-
-                                        const timestampOverlayNode = isPureMedia ? (
-                                          <div className="flex items-center gap-1 shrink-0 select-none">
-                                            {pinnedMessageKeys.includes(lineKey) && (
-                                              <span title={t('page.pin')} className="text-white/80 shrink-0">
-                                                <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                                                  <line x1="12" y1="17" x2="12" y2="22" />
-                                                  <path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.89A2 2 0 0 1 15 10.77V6h1a1 1 0 0 0 0-2H8a1 1 0 0 0 0 2h1v4.77a2 2 0 0 1-1.11 1.79l-1.78.89A2 2 0 0 0 5 15.24V17z" />
-                                                </svg>
-                                              </span>
-                                            )}
-                                            {starredMessageKeys.includes(lineKey) && (
-                                              <span title={t('page.favorite')} className="text-amber-400 shrink-0">
-                                                <svg className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
-                                                  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-                                                </svg>
-                                              </span>
-                                            )}
-                                            <span className="text-[10px] select-none font-normal shrink-0 text-white/95 leading-none">
-                                              {formatHistoryTime(line.timestamp, locale)}
-                                            </span>
-                                            {isOutgoing && (
-                                              <MessageStatusIcon
-                                                status={line.status}
-                                                colorClass="text-white/90"
-                                              />
-                                            )}
-                                          </div>
-                                        ) : undefined
-
-                                        // For sticker/emoji-only messages the timestamp sits
-                                        // BELOW the media (not over it) and uses the bubble
-                                        // colors: outgoing green with theme text, incoming input/text.
-                                        const bubbleTimeNode = (
-                                          <div
-                                            className={`flex items-center gap-1 shrink-0 select-none px-1.5 py-0.5 rounded-md text-[10px] font-normal ${isOutgoing
-                                                ? getChatBubbleTimeClasses(true)
-                                                : 'bg-input/80 border border-border/50 text-text'
-                                              }`}
-                                            style={getChatBubbleStyle(isOutgoing)}
-                                          >
-                                            {pinnedMessageKeys.includes(lineKey) && (
-                                              <span
-                                                title={t('page.pin')}
-                                                className={
-                                                  isOutgoing
-                                                    ? 'opacity-80 shrink-0'
-                                                    : 'text-text-muted shrink-0'
-                                                }
-                                              >
-                                                <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                                                  <line x1="12" y1="17" x2="12" y2="22" />
-                                                  <path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.89A2 2 0 0 1 15 10.77V6h1a1 1 0 0 0 0-2H8a1 1 0 0 0 0 2h1v4.77a2 2 0 0 1-1.11 1.79l-1.78.89A2 2 0 0 0 5 15.24V17z" />
-                                                </svg>
-                                              </span>
-                                            )}
-                                            {starredMessageKeys.includes(lineKey) && (
-                                              <span
-                                                title={t('page.favorite')}
-                                                className="text-highlight shrink-0"
-                                              >
-                                                <svg className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
-                                                  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-                                                </svg>
-                                              </span>
-                                            )}
-                                            {line.viewOnce && (
-                                              <span title="Visualização única" aria-label="Visualização única">
-                                                👁️
-                                              </span>
-                                            )}
-                                            {line.ephemeral && (
-                                              <span title="Mensagem temporária" aria-label="Mensagem temporária">
-                                                ⏱️
-                                              </span>
-                                            )}
-                                            <span
-                                              className={`inline-flex items-center gap-1 ${getChatBubbleTimeClasses(
-                                                isOutgoing
-                                              )}`}
-                                            >
-                                              <span>{formatHistoryTime(line.timestamp, locale)}</span>
-                                              {isOutgoing && (
-                                                <MessageStatusIcon
-                                                  status={line.status}
-                                                  colorClass="text-text-muted"
-                                                />
-                                              )}
-                                            </span>
-                                          </div>
-                                        )
-
-                                        if (isGifMsg && gifUrlResolved) {
-                                          return (
-                                            <div className="flex flex-col gap-1 max-w-full overflow-hidden">
-                                              <GifThumbnail
-                                                src={gifUrlResolved}
-                                                alt={line.text && !isMediaPlaceholder(line.text) && !isGifUrl(line.text) ? line.text : 'GIF'}
-                                                timestampOverlay={timestampOverlayNode}
-                                                onOpen={() => {
-                                                  const isVid =
-                                                    gifUrlResolved.endsWith('.mp4') ||
-                                                    gifUrlResolved.includes('.mp4?') ||
-                                                    gifUrlResolved.includes('/mp4') ||
-                                                    gifUrlResolved.startsWith('data:video/')
-                                                  if (isVid) setSelectedVideoUrl(gifUrlResolved)
-                                                  else setSelectedImageUrl(gifUrlResolved)
-                                                }}
-                                              />
-                                              {line.text && !isMediaPlaceholder(line.text) && !isGifUrl(line.text) && (
-                                                <p
-                                                  className="text-xs whitespace-pre-wrap break-words select-text max-w-full"
-                                                  style={{
-                                                    wordBreak: 'break-word',
-                                                    overflowWrap: 'anywhere'
-                                                  }}
-                                                >
-                                                  {renderTextWithLinks(line.text, isOutgoing)}
-                                                </p>
-                                              )}
-                                            </div>
-                                          )
-                                        }
-
-                                        if (line.video) {
-                                          return (
-                                            <div className="flex flex-col gap-1 max-w-full overflow-hidden">
-                                              <VideoThumbnail
-                                                src={getVideoUrl(line.video)}
-                                                alt={line.text && !isMediaPlaceholder(line.text) ? line.text : t('media.video_alt')}
-                                                timestampOverlay={timestampOverlayNode}
-                                                onOpen={() => setSelectedVideoUrl(getVideoUrl(line.video!))}
-                                              />
-                                              {line.text && !isMediaPlaceholder(line.text) && (
-                                                <p
-                                                  className="text-xs whitespace-pre-wrap break-words select-text max-w-full"
-                                                  style={{
-                                                    wordBreak: 'break-word',
-                                                    overflowWrap: 'anywhere'
-                                                  }}
-                                                >
-                                                  {renderTextWithLinks(line.text, isOutgoing)}
-                                                </p>
-                                              )}
-                                            </div>
-                                          )
-                                        }
-
-                                        if (line.image) {
-                                          return (
-                                            <div className="flex flex-col gap-1 max-w-full overflow-hidden">
-                                              <MediaThumbnail
-                                                src={getImageUrl(line.image)}
-                                                alt={line.text && !isMediaPlaceholder(line.text) ? line.text : t('media.photo_alt')}
-                                                timestampOverlay={timestampOverlayNode}
-                                                onOpen={() => setSelectedImageUrl(getImageUrl(line.image!))}
-                                              />
-                                              {line.text && !isMediaPlaceholder(line.text) && (
-                                                <p
-                                                  className="text-xs whitespace-pre-wrap break-words select-text max-w-full"
-                                                  style={{
-                                                    wordBreak: 'break-word',
-                                                    overflowWrap: 'anywhere'
-                                                  }}
-                                                >
-                                                  {renderTextWithLinks(line.text, isOutgoing)}
-                                                </p>
-                                              )}
-                                            </div>
-                                          )
-                                        }
-
-                                        if (line.sticker) {
-                                          return (
-                                            <div className="flex flex-col items-end gap-0.5 group/sticker">
-                                              <StickerImg
-                                                src={getStickerUrl(line.sticker)}
-                                                onOpen={() => setSelectedStickerUrl(getStickerUrl(line.sticker!))}
-                                              />
-                                              {bubbleTimeNode}
-                                            </div>
-                                          )
-                                        }
-
-                                        // Sticker sem arquivo (download falhou): mostra placeholder em vez de bolha vazia
-                                        if (line.text === '[Sticker]') {
-                                          return (
-                                            <div className="flex items-center gap-1.5 text-xs text-text-muted select-none">
-                                              <span className="text-base" aria-hidden="true">
-                                                🏷️
-                                              </span>
-                                              <span>{t('panel.sticker_label')}</span>
-                                            </div>
-                                          )
-                                        }
-
-                                        if (onlyEmojiCount !== null && line.text) {
-                                          const sizeClass =
-                                            onlyEmojiCount === 1
-                                              ? 'text-5xl sm:text-6xl'
-                                              : onlyEmojiCount === 2
-                                                ? 'text-4xl sm:text-5xl'
-                                                : 'text-3xl sm:text-4xl'
-                                          return (
-                                            <div className="flex flex-col items-end gap-0.5 group/emoji select-none">
-                                              <span className={`${sizeClass} select-text leading-none drop-shadow-xs tracking-normal self-center`}>
-                                                {line.text.trim()}
-                                              </span>
-                                              {bubbleTimeNode}
-                                            </div>
-                                          )
-                                        }
-
-                                        if (line.text && !isMediaPlaceholder(line.text)) {
-                                          return (
-                                            <p
-                                              className="text-xs whitespace-pre-wrap break-words select-text leading-relaxed max-w-full"
-                                              style={{
-                                                wordBreak: 'break-word',
-                                                overflowWrap: 'anywhere'
-                                              }}
-                                            >
-                                              {renderTextWithLinks(line.text, isOutgoing)}
-                                            </p>
-                                          )
-                                        }
-
-                                        return null
-                                      })()}
-                                      {line.document ? (
-                                        <DocumentCard
-                                          file={line.document}
-                                          name={line.documentName || line.document}
-                                          opening={openingFile === line.document}
-                                          onOpen={() =>
-                                            openDocument(line.document!, line.documentName || line.document)
-                                          }
-                                        />
-                                      ) : null}
-                                      {(line.audio || ((line.text === '🎙️ Áudio' || line.text === '🎙️ Audio') && data?.audio)) && (
-                                        <CustomAudioPlayer src={getAudioUrl(line.audio || data?.audio)} />
-                                      )}
-                                      {!isPureMedia && (
-                                        <div className="flex justify-end items-center gap-1.5 mt-0.5 shrink-0">
-                                          {pinnedMessageKeys.includes(lineKey) && (
-                                            <span title={t('page.pin')} className="text-text-muted shrink-0">
-                                              <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                                                <line x1="12" y1="17" x2="12" y2="22" />
-                                                <path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.89A2 2 0 0 1 15 10.77V6h1a1 1 0 0 0 0-2H8a1 1 0 0 0 0 2h1v4.77a2 2 0 0 1-1.11 1.79l-1.78.89A2 2 0 0 0 5 15.24V17z" />
-                                              </svg>
-                                            </span>
-                                          )}
-                                          {starredMessageKeys.includes(lineKey) && (
-                                            <span title={t('page.favorite')} className="text-highlight shrink-0">
-                                              <svg className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
-                                                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-                                              </svg>
-                                            </span>
-                                          )}
-                                          <span
-                                            className={`text-[10px] select-none font-normal shrink-0 inline-flex items-center gap-1 ${getChatBubbleTimeClasses(
-                                              isOutgoing
-                                            )}`}
-                                          >
-                                            <span>{formatHistoryTime(line.timestamp, locale)}</span>
-                                            {isOutgoing && (
-                                              <MessageStatusIcon
-                                                status={line.status}
-                                                colorClass="opacity-90"
-                                              />
-                                            )}
-                                          </span>
-                                        </div>
-                                      )}
-                                    </div>
-                                    {/* Badge de reações (abaixo da imagem ou mensagem) */}
-                                    {line.reactions && line.reactions.length > 0 && (
-                                      <div className={`flex ${isOutgoing ? 'justify-end mr-1' : 'justify-start ml-1'} -mt-1 mb-1 z-10`}>
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation()
-                                            const rect = e.currentTarget.getBoundingClientRect()
-                                            setReactionPicker({
-                                              x: Math.max(12, rect.left - 40),
-                                              y: Math.max(12, rect.top - 52),
-                                              message: line
-                                            })
-                                          }}
-                                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-card/95 border border-border/70 shadow-xs text-xs select-none backdrop-blur-xs cursor-pointer hover:scale-105 transition-transform"
-                                          title={t('panel.reactions')}
-                                        >
-                                          {Array.from(new Set(line.reactions.map((r) => r.text)))
-                                            .slice(0, 3)
-                                            .map((emoji, idx) => (
-                                              <span key={idx} className="leading-none text-[12px]">{emoji}</span>
-                                            ))}
-                                          {line.reactions.length > 1 && (
-                                            <span className="text-[10px] text-text-muted font-medium ml-0.5 leading-none">
-                                              {line.reactions.length}
-                                            </span>
-                                          )}
-                                        </button>
-                                      </div>
-                                    )}
-                                  </div>
-                                  {!isOutgoing && !isSelectionMode && !isStickerMsg && !isOnlyEmojiMsg && (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation()
-                                        const rect = e.currentTarget.getBoundingClientRect()
-                                        setReactionPicker({
-                                          x: Math.max(12, rect.left - 40),
-                                          y: Math.max(12, rect.top - 54),
-                                          message: line
-                                        })
-                                      }}
-                                      style={{
-                                        opacity: hoveredMessageKey === lineKey ? 1 : 0,
-                                        pointerEvents: hoveredMessageKey === lineKey ? 'auto' : 'none',
-                                        transition: 'opacity 0.15s ease'
-                                      }}
-                                      className="p-1.5 rounded-full bg-card/85 hover:bg-card text-text-muted hover:text-text border border-border/50 shadow-xs cursor-pointer shrink-0 self-center hover:scale-110 active:scale-95"
-                                      title={t('panel.react_emoji')}
-                                      aria-label={t('panel.react_emoji')}
-                                    >
-                                      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                        <circle cx="12" cy="12" r="10" />
-                                        <path d="M8 14s1.5 2 4 2 4-2 4-2" />
-                                        <line x1="9" y1="9" x2="9.01" y2="9" strokeWidth="3" />
-                                        <line x1="15" y1="9" x2="15.01" y2="9" strokeWidth="3" />
-                                      </svg>
-                                    </button>
-                                  )}
-                                </div>
+                                <MessageBubble
+                                  key={lineKey}
+                                  messageKey={lineKey}
+                                  domId={lineDomId}
+                                  line={line}
+                                  variant="history"
+                                  locale={locale}
+                                  t={t}
+                                  youLabel={youLabel}
+                                  contactName={
+                                    activeRecipient.isGroup
+                                      ? ''
+                                      : activeRecipient.name || contact
+                                  }
+                                  fallbackSenderName={senderName || contact}
+                                  fallbackAudio={data?.audio}
+                                  isOutgoing={isOutgoing}
+                                  showSenderName={showSenderName}
+                                  isSameSenderAsPrev={isSameSenderAsPrev}
+                                  senderDisplayName={senderDisplayName}
+                                  isSelectionMode={isSelectionMode}
+                                  isSelected={isSelected}
+                                  isPinned={isPinned}
+                                  isStarred={isStarred}
+                                  isHighlighted={highlightedMessageKey === lineKey}
+                                  openingFile={openingFile}
+                                  findLine={findLineById}
+                                  getImageUrl={resolveImageUrl}
+                                  getVideoUrl={resolveVideoUrl}
+                                  getStickerUrl={getStickerUrl}
+                                  getAudioUrl={getAudioUrl}
+                                  resolveGifUrl={resolveGifUrl}
+                                  onToggleSelect={toggleSelectMessage}
+                                  onReply={handleReplyToLine}
+                                  onOpenMessageMenu={handleOpenMessageMenu}
+                                  onOpenReactionPicker={handleOpenReactionPicker}
+                                  onOpenImage={handleOpenImageUrl}
+                                  onOpenVideo={handleOpenVideoUrl}
+                                  onOpenSticker={handleOpenStickerUrl}
+                                  onOpenDocument={handleOpenDocumentLine}
+                                  onScrollToQuote={scrollToQuotedMessage}
+                                />
                               </Fragment>
                             )
                           })}
@@ -4131,34 +3135,34 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                               </span>
                             )}
                           </div>
-                          {data?.video ? (
+                          {statusVideoUrl ? (
                             <video
-                              src={getVideoUrl(data.video)}
+                              src={statusVideoUrl}
                               controls
                               preload="metadata"
                               playsInline
                               className="w-full h-auto max-h-72 object-contain rounded-lg bg-black"
                             />
-                          ) : data?.image ? (
+                          ) : statusImageUrl ? (
                             <img
-                              src={getImageUrl(data.image)}
+                              src={statusImageUrl}
                               alt={message && !isMediaPlaceholder(message) ? message : 'Status'}
                               loading="lazy"
                               onClick={() => {
                                 notifyConversationRead()
-                                setSelectedImageUrl(getImageUrl(data.image))
+                                setSelectedImageUrl(statusImageUrl)
                               }}
                               title={t('panel.photo_click')}
                               className="w-full h-auto max-h-72 object-contain rounded-lg cursor-pointer"
                             />
-                          ) : data?.sticker ? (
+                          ) : statusStickerUrl ? (
                             <img
-                              src={getStickerUrl(data.sticker)}
+                              src={statusStickerUrl}
                               alt="Sticker"
                               loading="lazy"
                               onClick={() => {
                                 notifyConversationRead()
-                                setSelectedStickerUrl(getStickerUrl(data.sticker))
+                                setSelectedStickerUrl(statusStickerUrl)
                               }}
                               title={t('panel.sticker_click')}
                               className="w-full h-48 object-contain rounded-lg cursor-pointer"
@@ -4183,8 +3187,8 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                               }}
                             />
                           ) : null}
-                          {data?.audio && (
-                            <CustomAudioPlayer src={getAudioUrl(data.audio)} />
+                          {statusAudioUrl && (
+                            <CustomAudioPlayer src={statusAudioUrl} />
                           )}
                         </div>
                       ) : (
@@ -4203,363 +3207,45 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                           const isOutgoing = line.direction === 'outgoing'
                           const lineKey = messageIdentity(line, activeChatJid)
                           const lineDomId = messageDomId(line, activeChatJid)
-                          const lineSender =
-                            line.from ||
-                            (isOutgoing
-                              ? youLabel
-                              : senderName || contact)
-                          const isGifNotif = Boolean(
-                            line.isGif ||
-                            line.gif ||
-                            (line.video && (isGifUrl(line.video) || line.text === '[GIF]')) ||
-                            (line.image && isGifUrl(line.image)) ||
-                            isGifUrl(line.text)
-                          )
-                          const notifGifStr = typeof line.gif === 'string' ? line.gif : ''
-                          const notifGifUrl =
-                            (notifGifStr
-                              ? isDirectUrl(notifGifStr)
-                                ? notifGifStr
-                                : notifGifStr.endsWith('.mp4') ||
-                                  notifGifStr.includes('.mp4?') ||
-                                  notifGifStr.includes('/mp4')
-                                  ? getVideoUrl(notifGifStr)
-                                  : getImageUrl(notifGifStr)
-                              : '') ||
-                            (line.video && isGifNotif ? getVideoUrl(line.video) : '') ||
-                            (line.image && isGifNotif ? getImageUrl(line.image) : '') ||
-                            (isGifUrl(line.text) ? line.text.trim() : '')
-
                           return (
-                            <div
+                            <MessageBubble
                               key={lineKey}
-                              onMouseEnter={() => setHoveredMessageKey(lineKey)}
-                              onMouseLeave={() => setHoveredMessageKey((cur) => cur === lineKey ? null : cur)}
-                              className="group/notifrow flex items-center gap-1.5 w-full shrink-0"
-                            >
-                              {isSelectionMode && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    toggleSelectMessage(lineKey)
-                                  }}
-                                  className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${selectedMessageKeys.includes(lineKey)
-                                      ? 'bg-accent border-accent text-card'
-                                      : 'border-border/60 bg-input/40 hover:border-accent/60'
-                                    }`}
-                                  aria-label={t('panel.select_message')}
-                                >
-                                  {selectedMessageKeys.includes(lineKey) && (
-                                    <svg
-                                      className="w-3.5 h-3.5"
-                                      viewBox="0 0 24 24"
-                                      fill="none"
-                                      stroke="currentColor"
-                                      strokeWidth="3"
-                                      strokeLinecap="round"
-                                      strokeLinejoin="round"
-                                    >
-                                      <polyline points="20 6 9 17 4 12" />
-                                    </svg>
-                                  )}
-                                </button>
-                              )}
-                              <div
-                                id={lineDomId}
-                                data-msg-key={lineKey}
-                                data-msg-id={historyLineStanzaId(line) || undefined}
-                                data-msg-ts={line.timestamp}
-                                onClick={() => {
-                                  if (isSelectionMode) {
-                                    toggleSelectMessage(lineKey)
-                                  }
-                                }}
-                                onDoubleClick={(e) => {
-                                  e.stopPropagation()
-                                  if (!isSelectionMode) {
-                                    setReplyingTo(line)
-                                    inputRef.current?.focus()
-                                  }
-                                }}
-                                onContextMenu={(e) => {
-                                  e.preventDefault()
-                                  e.stopPropagation()
-                                  setMessageContextMenu({
-                                    x: e.clientX,
-                                    y: e.clientY,
-                                    message: line
-                                  })
-                                }}
-                                className={`group/bubble relative min-h-[3.6rem] rounded-lg bg-input/40 border p-2 select-text flex flex-col justify-center min-w-0 overflow-hidden flex-1 transition-all ${isSelectionMode ? 'cursor-pointer' : ''
-                                  } ${selectedMessageKeys.includes(lineKey)
-                                    ? 'ring-2 ring-accent/60 bg-accent/20 border-accent/40'
-                                    : 'border-border/30'
-                                  }`}
-                              >
-                                {!isSelectionMode && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation()
-                                      const rect = e.currentTarget.getBoundingClientRect()
-                                      setMessageContextMenu({ x: rect.left, y: rect.bottom + 4, message: line })
-                                    }}
-                                    style={{
-                                      opacity: hoveredMessageKey === lineKey ? 1 : 0,
-                                      pointerEvents: hoveredMessageKey === lineKey ? 'auto' : 'none',
-                                      transition: 'opacity 0.15s ease'
-                                    }}
-                                    className="absolute top-1 right-1 p-0.5 rounded-full z-20 cursor-pointer shadow-xs bg-card/90 hover:bg-card text-text border border-border/50"
-                                    title={t('panel.message_options')}
-                                    aria-label={t('panel.message_options')}
-                                  >
-                                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                                      <polyline points="6 9 12 15 18 9" />
-                                    </svg>
-                                  </button>
-                                )}
-                                <div className="flex items-center gap-2 pr-5">
-                                  <span className="text-xs font-medium text-text-muted select-text truncate">
-                                    {lineSender}
-                                  </span>
-                                  {line.timestamp && (
-                                    <span className="text-[10px] text-text-muted ml-auto shrink-0 select-none">
-                                      {formatHistoryTime(line.timestamp, locale)}
-                                    </span>
-                                  )}
-                                </div>
-
-                                {/* Bloco de citação no padrão do WhatsApp Web (igual ao overlay de contato) */}
-                                {line.quoted && (
-                                  <div className="mt-1.5">
-                                    <QuotedMessage
-                                      quoted={line.quoted}
-                                      isOutgoing={isOutgoing}
-                                      youLabel={youLabel}
-                                      contactName={
-                                        activeRecipient.isGroup
-                                          ? undefined
-                                          : activeRecipient.name || contact
-                                      }
-                                      findLine={(id) => messageById.get(id)}
-                                      replyLabel={t('page.reply')}
-                                      onOpenQuote={() => scrollToQuotedMessage(line.quoted)}
-                                      getImageUrl={getImageUrl}
-                                    />
-                                  </div>
-                                )}
-
-                                {isGifNotif && notifGifUrl && (
-                                  <div className="mt-1 flex flex-col gap-1 max-w-full overflow-hidden">
-                                    <GifThumbnail
-                                      src={notifGifUrl}
-                                      alt={
-                                        line.text &&
-                                          !isMediaPlaceholder(line.text) &&
-                                          !isGifUrl(line.text)
-                                          ? line.text
-                                          : 'GIF'
-                                      }
-                                      onOpen={() => {
-                                        notifyConversationRead()
-                                        const isVid =
-                                          notifGifUrl.endsWith('.mp4') ||
-                                          notifGifUrl.includes('.mp4?') ||
-                                          notifGifUrl.includes('/mp4') ||
-                                          notifGifUrl.startsWith('data:video/')
-                                        if (isVid) setSelectedVideoUrl(notifGifUrl)
-                                        else setSelectedImageUrl(notifGifUrl)
-                                      }}
-                                    />
-                                    {line.text &&
-                                      !isMediaPlaceholder(line.text) &&
-                                      !isGifUrl(line.text) && (
-                                        <p
-                                          className="text-sm text-text/90 whitespace-pre-wrap break-words select-text max-w-full"
-                                          style={{
-                                            wordBreak: 'break-word',
-                                            overflowWrap: 'anywhere'
-                                          }}
-                                        >
-                                          {renderTextWithLinks(line.text, isOutgoing)}
-                                        </p>
-                                      )}
-                                  </div>
-                                )}
-
-                                {!isGifNotif && line.video && (
-                                  <div className="mt-1 flex flex-col gap-1 max-w-full overflow-hidden">
-                                    <VideoThumbnail
-                                      src={getVideoUrl(line.video)}
-                                      alt={
-                                        line.text && !isMediaPlaceholder(line.text)
-                                          ? line.text
-                                          : t('media.video_alt')
-                                      }
-                                      onOpen={() => {
-                                        notifyConversationRead()
-                                        setSelectedVideoUrl(getVideoUrl(line.video!))
-                                      }}
-                                    />
-                                    {line.text && !isMediaPlaceholder(line.text) && (
-                                      <p
-                                        className="text-sm text-text/90 whitespace-pre-wrap break-words select-text max-w-full"
-                                        style={{
-                                          wordBreak: 'break-word',
-                                          overflowWrap: 'anywhere'
-                                        }}
-                                      >
-                                        {renderTextWithLinks(line.text, isOutgoing)}
-                                      </p>
-                                    )}
-                                  </div>
-                                )}
-
-                                {!isGifNotif && line.image && (
-                                  <div className="mt-1 flex flex-col gap-1 max-w-full overflow-hidden">
-                                    <MediaThumbnail
-                                      src={getImageUrl(line.image)}
-                                      alt={
-                                        line.text && !isMediaPlaceholder(line.text)
-                                          ? line.text
-                                          : t('media.photo_alt')
-                                      }
-                                      onOpen={() => {
-                                        notifyConversationRead()
-                                        setSelectedImageUrl(getImageUrl(line.image!))
-                                      }}
-                                    />
-                                    {line.text && !isMediaPlaceholder(line.text) && (
-                                      <p
-                                        className="text-sm text-text/90 whitespace-pre-wrap break-words select-text max-w-full"
-                                        style={{
-                                          wordBreak: 'break-word',
-                                          overflowWrap: 'anywhere'
-                                        }}
-                                      >
-                                        {renderTextWithLinks(line.text, isOutgoing)}
-                                      </p>
-                                    )}
-                                  </div>
-                                )}
-
-                                {!isGifNotif && line.sticker && (
-                                  <div className="mt-1 flex items-center">
-                                    <StickerImg
-                                      src={getStickerUrl(line.sticker)}
-                                      onOpen={() => {
-                                        notifyConversationRead()
-                                        setSelectedStickerUrl(getStickerUrl(line.sticker!))
-                                      }}
-                                    />
-                                  </div>
-                                )}
-
-                                {!isGifNotif &&
-                                  !line.video &&
-                                  !line.image &&
-                                  !line.sticker &&
-                                  line.text === '[Sticker]' && (
-                                    <div className="flex items-center gap-1.5 mt-1 text-xs text-text-muted select-none">
-                                      <span className="text-base" aria-hidden="true">
-                                        🏷️
-                                      </span>
-                                      <span>{t('panel.sticker_label')}</span>
-                                    </div>
-                                  )}
-
-                                {!isGifNotif &&
-                                  !line.video &&
-                                  !line.image &&
-                                  line.text &&
-                                  !isMediaPlaceholder(line.text) && (
-                                    <p
-                                      className="text-sm text-text/90 mt-1 whitespace-pre-wrap break-words select-text max-w-full"
-                                      style={{
-                                        wordBreak: 'break-word',
-                                        overflowWrap: 'anywhere'
-                                      }}
-                                    >
-                                      {renderTextWithLinks(line.text, isOutgoing)}
-                                    </p>
-                                  )}
-
-                                {line.document ? (
-                                  <DocumentCard
-                                    file={line.document}
-                                    name={line.documentName || line.document}
-                                    opening={openingFile === line.document}
-                                    onOpen={() => {
-                                      notifyConversationRead()
-                                      openDocument(line.document!, line.documentName || line.document)
-                                    }}
-                                  />
-                                ) : null}
-
-                                {line.audio && <CustomAudioPlayer src={getAudioUrl(line.audio)} />}
-                              </div>
-                              {/* Badge de reações na notificação */}
-                              {line.reactions && line.reactions.length > 0 && (
-                                <div className="flex justify-start ml-1 mt-1 z-10">
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation()
-                                      const rect = e.currentTarget.getBoundingClientRect()
-                                      setReactionPicker({
-                                        x: Math.max(12, rect.left - 40),
-                                        y: Math.max(12, rect.top - 52),
-                                        message: line
-                                      })
-                                    }}
-                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-card/95 border border-border/70 shadow-xs text-xs select-none backdrop-blur-xs cursor-pointer hover:scale-105 transition-transform"
-                                    title={t('panel.reactions')}
-                                  >
-                                    {Array.from(new Set(line.reactions.map((r) => r.text)))
-                                      .slice(0, 3)
-                                      .map((emoji, idx) => (
-                                        <span key={idx} className="leading-none text-[12px]">{emoji}</span>
-                                      ))}
-                                    {line.reactions.length > 1 && (
-                                      <span className="text-[10px] text-text-muted font-medium ml-0.5 leading-none">
-                                        {line.reactions.length}
-                                      </span>
-                                    )}
-                                  </button>
-                                </div>
-                              )}
-                              {/* Botão de reação ao lado da mensagem no hover (padrão WhatsApp Web, como na foto do usuário) */}
-                              {!isSelectionMode && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    const rect = e.currentTarget.getBoundingClientRect()
-                                    setReactionPicker({
-                                      x: Math.max(12, rect.left - 180),
-                                      y: Math.max(12, rect.top - 54),
-                                      message: line
-                                    })
-                                  }}
-                                  style={{
-                                    opacity: hoveredMessageKey === lineKey ? 1 : 0,
-                                    pointerEvents: hoveredMessageKey === lineKey ? 'auto' : 'none',
-                                    transition: 'opacity 0.15s ease'
-                                  }}
-                                  className="p-1.5 rounded-full bg-card/85 hover:bg-card text-text-muted hover:text-text border border-border/50 shadow-xs cursor-pointer shrink-0 self-center hover:scale-110 active:scale-95"
-                                  title={t('panel.react_emoji')}
-                                  aria-label={t('panel.react_emoji')}
-                                >
-                                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <circle cx="12" cy="12" r="10" />
-                                    <path d="M8 14s1.5 2 4 2 4-2 4-2" />
-                                    <line x1="9" y1="9" x2="9.01" y2="9" strokeWidth="3" />
-                                    <line x1="15" y1="9" x2="15.01" y2="9" strokeWidth="3" />
-                                  </svg>
-                                </button>
-                              )}
-                            </div>
+                              messageKey={lineKey}
+                              domId={lineDomId}
+                              line={line}
+                              variant="notification"
+                              locale={locale}
+                              t={t}
+                              youLabel={youLabel}
+                              contactName={
+                                activeRecipient.isGroup
+                                  ? ''
+                                  : activeRecipient.name || contact
+                              }
+                              fallbackSenderName={senderName || contact}
+                              isOutgoing={isOutgoing}
+                              isSelectionMode={isSelectionMode}
+                              isSelected={selectedMessageKeys.includes(lineKey)}
+                              isPinned={pinnedMessageKeys.includes(lineKey)}
+                              isStarred={starredMessageKeys.includes(lineKey)}
+                              isHighlighted={highlightedMessageKey === lineKey}
+                              openingFile={openingFile}
+                              findLine={findLineById}
+                              getImageUrl={resolveImageUrl}
+                              getVideoUrl={resolveVideoUrl}
+                              getStickerUrl={getStickerUrl}
+                              getAudioUrl={getAudioUrl}
+                              resolveGifUrl={resolveGifUrl}
+                              onToggleSelect={toggleSelectMessage}
+                              onReply={handleReplyToLine}
+                              onOpenMessageMenu={handleOpenMessageMenu}
+                              onOpenReactionPicker={handleOpenReactionPicker}
+                              onOpenImage={handleOpenImageUrl}
+                              onOpenVideo={handleOpenVideoUrl}
+                              onOpenSticker={handleOpenStickerUrl}
+                              onOpenDocument={handleOpenDocumentLine}
+                              onScrollToQuote={scrollToQuotedMessage}
+                            />
                           )
                         })}
                       </div>
@@ -4683,20 +3369,16 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                       </p>
                     </div>
 
-                    {typeof replyingTo.image === 'string' &&
-                      replyingTo.image &&
-                      replyingTo.image !== 'true' && (
+                    {replyingImageUrl && (
                         <img
-                          src={getImageUrl(replyingTo.image)}
+                          src={replyingImageUrl}
                           alt="Preview"
                           className="w-9 h-9 object-cover rounded shrink-0 border border-border/40"
                         />
                       )}
-                    {typeof replyingTo.sticker === 'string' &&
-                      replyingTo.sticker &&
-                      replyingTo.sticker !== 'true' && (
+                    {replyingStickerUrl && (
                         <img
-                          src={getStickerUrl(replyingTo.sticker)}
+                          src={replyingStickerUrl}
                           alt="Sticker Preview"
                           className="w-9 h-9 object-contain rounded shrink-0"
                         />
