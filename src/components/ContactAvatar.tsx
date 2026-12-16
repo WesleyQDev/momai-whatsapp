@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import ImageViewer from 'momai:image-viewer'
 
-const getAvatarColor = (id: string): string => {
+export const getAvatarColor = (id: string): string => {
   let hash = 0
   const str = id || 'default'
   for (let i = 0; i < str.length; i++) {
@@ -11,7 +11,7 @@ const getAvatarColor = (id: string): string => {
   return `hsl(${hue}, 55%, 40%)`
 }
 
-const getInitials = (name: string): string => {
+export const getInitials = (name: string): string => {
   if (!name) return ''
   const clean = name.replace(/[^\p{L}\p{N}\s]/gu, '').trim()
   if (!clean || /^\d+$/.test(clean)) return ''
@@ -28,7 +28,10 @@ export default function ContactAvatar({
   id,
   className,
   size = 'md',
-  disableViewer = false
+  disableViewer = false,
+  onOpenImage,
+  preservePreviousSrc = false,
+  variant = 'default'
 }: {
   src?: string | null
   name: string
@@ -36,13 +39,29 @@ export default function ContactAvatar({
   className?: string
   size?: 'xs' | 'sm' | 'md' | 'lg'
   disableViewer?: boolean
+  onOpenImage?: (src: string) => void
+  preservePreviousSrc?: boolean
+  variant?: 'default' | 'panel'
 }) {
   const [error, setError] = useState(false)
   const [showViewer, setShowViewer] = useState(false)
+  const [stableSrc, setStableSrc] = useState<string | null>(src || null)
+  const prevIdRef = useRef(id)
 
   useEffect(() => {
+    if (preservePreviousSrc) {
+      if (id !== prevIdRef.current) {
+        prevIdRef.current = id
+        setStableSrc(src || null)
+        setError(false)
+        return
+      }
+      if (src) setStableSrc(src)
+      return
+    }
+    setStableSrc(src || null)
     setError(false)
-  }, [src])
+  }, [src, id, preservePreviousSrc])
 
   const sizeClasses =
     size === 'xs'
@@ -54,25 +73,34 @@ export default function ContactAvatar({
           : 'w-10 h-10 text-sm'
 
   const finalClass = className || sizeClasses
+  const effectiveSrc = preservePreviousSrc ? stableSrc : src
 
-  if (src && !error) {
+  if (effectiveSrc && !error) {
     return (
       <>
         <img
-          src={src}
+          key={preservePreviousSrc ? effectiveSrc : undefined}
+          src={effectiveSrc}
           alt={name}
-          onError={() => setError(true)}
+          onError={() => {
+            if (preservePreviousSrc) {
+              setStableSrc((prev) => (prev === src ? null : prev))
+            } else {
+              setError(true)
+            }
+          }}
           className={`${finalClass} rounded-full object-cover shrink-0 ${
-            disableViewer ? '' : 'cursor-pointer hover:opacity-80 transition-opacity'
+            disableViewer && !onOpenImage ? '' : 'cursor-pointer hover:opacity-80 transition-opacity'
           }`}
           onClick={(e) => {
-            if (disableViewer) return
+            if (disableViewer && !onOpenImage) return
             e.stopPropagation()
-            setShowViewer(true)
+            if (onOpenImage) onOpenImage(effectiveSrc)
+            else if (!disableViewer) setShowViewer(true)
           }}
         />
-        {showViewer && !disableViewer && (
-          <ImageViewer src={src} alt={name} onClose={() => setShowViewer(false)} />
+        {showViewer && !disableViewer && !onOpenImage && (
+          <ImageViewer src={effectiveSrc} alt={name} onClose={() => setShowViewer(false)} />
         )}
       </>
     )
@@ -83,7 +111,9 @@ export default function ContactAvatar({
     const color = getAvatarColor(id)
     return (
       <div
-        className={`${finalClass} rounded-full flex items-center justify-center text-white font-semibold shrink-0`}
+        className={`${finalClass} rounded-full flex items-center justify-center ${
+          variant === 'panel' ? 'text-text' : 'text-white'
+        } font-semibold shrink-0`}
         style={{ backgroundColor: color }}
       >
         {initials}
@@ -92,6 +122,13 @@ export default function ContactAvatar({
   }
 
   const isPhone = /^[+\d\s().-]*$/.test(name)
+  if (variant === 'panel') {
+    return (
+      <div className="w-10 h-10 rounded-full bg-input/40 border border-border/40 flex items-center justify-center text-lg shrink-0">
+        {isPhone ? '📱' : '👤'}
+      </div>
+    )
+  }
   const isGroup = typeof id === 'string' && id.endsWith('@g.us')
   return (
     <div
