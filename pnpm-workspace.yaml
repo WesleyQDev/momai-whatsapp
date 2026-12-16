@@ -1,6 +1,6 @@
 overrides:
   axios: 1.20.0
-  follow-redirects: 1.16.1
+  follow-redirects: 1.16.2
 
 patchedDependencies:
   '@whiskeysockets/baileys': patches/@whiskeysockets__baileys.patch

@@ -17,16 +17,16 @@ describe('baileys dependency pin (item 22)', () => {
       "'@whiskeysockets/baileys': patches/@whiskeysockets__baileys.patch"
     )
     expect(workspace).toContain('axios: 1.20.0')
-    expect(workspace).toContain('follow-redirects: 1.16.1')
+    expect(workspace).toContain('follow-redirects: 1.16.2')
   })
 
   it('declares react and react-dom as devDependencies (TS-13)', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
-    expect(pkg.devDependencies.react).toBe('^19.0.0')
-    expect(pkg.devDependencies['react-dom']).toBe('^19.0.0')
-    expect(pkg.devDependencies['@types/react-dom']).toBe('^19.0.0')
-    expect(pkg.peerDependencies.react).toBe('^19.0.0')
-    expect(pkg.peerDependencies['react-dom']).toBe('^19.0.0')
+    for (const name of ['react', 'react-dom', '@types/react-dom']) {
+      expect(pkg.devDependencies[name], name).toMatch(/^\^19\./)
+    }
+    expect(pkg.peerDependencies.react).toMatch(/^\^19\./)
+    expect(pkg.peerDependencies['react-dom']).toMatch(/^\^19\./)
   })
 
   it('keeps the lockfile specifier and patch hash in sync with the pin', () => {

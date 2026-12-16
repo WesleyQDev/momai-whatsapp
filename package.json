@@ -19,20 +19,20 @@
   },
   "dependencies": {
     "@whiskeysockets/baileys": "6.17.16",
-    "pino": "^8.0.0"
+    "pino": "^9.14.0"
   },
   "devDependencies": {
     "@heroicons/react": "^2.2.0",
     "@types/qrcode": "^1.5.6",
-    "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0",
-    "esbuild": "^0.24.0",
-    "happy-dom": "^20.14.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
+    "happy-dom": "^21.0.4",
     "qrcode": "^1.5.4",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^5.9.0",
-    "vitest": "^2.1.9"
+    "vitest": "^4.1.12"
   },
   "peerDependencies": {
     "react": "^19.0.0",
