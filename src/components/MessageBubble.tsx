@@ -483,7 +483,7 @@ function MessageBubbleImpl(props: MessageBubbleProps) {
     const lineSender = line.from || (isOutgoing ? youLabel : fallbackSenderName)
     return (
       <div
-        className="group/notifrow flex items-center gap-1.5 w-full shrink-0"
+        className="wa-hover-group flex items-center gap-1.5 w-full shrink-0"
         style={{ contentVisibility: 'auto' } as React.CSSProperties}
       >
         {isSelectionMode && (
@@ -532,7 +532,7 @@ function MessageBubbleImpl(props: MessageBubbleProps) {
                 const rect = e.currentTarget.getBoundingClientRect()
                 onOpenMessageMenu(rect.left, rect.bottom + 4, line)
               }}
-              className="opacity-0 pointer-events-none group-hover/notifrow:opacity-100 group-hover/notifrow:pointer-events-auto transition-opacity absolute top-1 right-1 p-0.5 rounded-full z-20 cursor-pointer shadow-xs bg-card/90 hover:bg-card text-text border border-border/50"
+              className="wa-hover-action absolute top-1 right-1 p-0.5 rounded-full z-20 cursor-pointer shadow-xs bg-card/90 hover:bg-card text-text border border-border/50"
               title="Opções da mensagem"
               aria-label="Opções da mensagem"
             >
@@ -574,7 +574,7 @@ function MessageBubbleImpl(props: MessageBubbleProps) {
               const rect = e.currentTarget.getBoundingClientRect()
               onOpenReactionPicker(rect.left - 180, rect.top - 54, line)
             }}
-            className="opacity-0 pointer-events-none group-hover/notifrow:opacity-100 group-hover/notifrow:pointer-events-auto transition-opacity p-1.5 rounded-full bg-card/85 hover:bg-card text-text-muted hover:text-text border border-border/50 shadow-xs cursor-pointer shrink-0 self-center hover:scale-110 active:scale-95"
+            className="wa-hover-action p-1.5 rounded-full bg-card/85 hover:bg-card text-text-muted hover:text-text border border-border/50 shadow-xs cursor-pointer shrink-0 self-center hover:scale-110 active:scale-95"
             title="Reagir com emoji"
             aria-label="Reagir com emoji"
           >
@@ -587,7 +587,7 @@ function MessageBubbleImpl(props: MessageBubbleProps) {
 
   return (
     <div
-      className={`group/row relative flex items-center gap-2 w-full ${
+      className={`wa-hover-group relative flex items-center gap-2 w-full ${
         isOutgoing ? 'justify-end' : 'justify-start'
       } ${isSameSenderAsPrev ? 'mt-1' : 'mt-2.5'}`}
       style={{ contentVisibility: 'auto' } as React.CSSProperties}
@@ -600,7 +600,7 @@ function MessageBubbleImpl(props: MessageBubbleProps) {
             const rect = e.currentTarget.getBoundingClientRect()
             onOpenReactionPicker(rect.left - 180, rect.top - 54, line)
           }}
-          className="opacity-0 pointer-events-none group-hover/row:opacity-100 group-hover/row:pointer-events-auto transition-opacity p-1 rounded-full bg-card/90 hover:bg-card text-text-muted hover:text-text border border-border/60 shadow-xs cursor-pointer shrink-0 self-center hover:scale-110 active:scale-95"
+          className="wa-hover-action p-1 rounded-full bg-card/90 hover:bg-card text-text-muted hover:text-text border border-border/60 shadow-xs cursor-pointer shrink-0 self-center hover:scale-110 active:scale-95"
           title="Reagir com emoji"
           aria-label="Reagir com emoji"
         >
@@ -681,7 +681,7 @@ function MessageBubbleImpl(props: MessageBubbleProps) {
                 const rect = e.currentTarget.getBoundingClientRect()
                 onOpenMessageMenu(rect.left, rect.bottom + 4, line)
               }}
-              className={`opacity-0 pointer-events-none group-hover/row:opacity-100 group-hover/row:pointer-events-auto transition-opacity absolute top-1 right-1.5 p-0.5 rounded-full z-20 cursor-pointer shadow-xs ${
+              className={`wa-hover-action absolute top-1 right-1.5 p-0.5 rounded-full z-20 cursor-pointer shadow-xs ${
                 isOutgoing
                   ? 'bg-black/30 hover:bg-black/50 text-white'
                   : 'bg-card/80 hover:bg-card text-text border border-border/50'
@@ -748,7 +748,7 @@ function MessageBubbleImpl(props: MessageBubbleProps) {
             const rect = e.currentTarget.getBoundingClientRect()
             onOpenReactionPicker(rect.left - 40, rect.top - 54, line)
           }}
-          className="opacity-0 pointer-events-none group-hover/row:opacity-100 group-hover/row:pointer-events-auto transition-opacity p-1.5 rounded-full bg-card/85 hover:bg-card text-text-muted hover:text-text border border-border/50 shadow-xs cursor-pointer shrink-0 self-center hover:scale-110 active:scale-95"
+          className="wa-hover-action p-1.5 rounded-full bg-card/85 hover:bg-card text-text-muted hover:text-text border border-border/50 shadow-xs cursor-pointer shrink-0 self-center hover:scale-110 active:scale-95"
           title="Reagir com emoji"
           aria-label="Reagir com emoji"
         >

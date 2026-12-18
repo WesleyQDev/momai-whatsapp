@@ -196,7 +196,7 @@ describe('panel media URL allowlist (UI-08)', () => {
     expect(mediaSources()).toContain(`${API_BASE}/extensions/momai-whatsapp/images/photo.jpg`)
   })
 
-  it('uses CSS hover classes instead of parent hover state for message actions', async () => {
+  it('uses extension-owned hover classes instead of host-scanned group variants', async () => {
     await renderOverlay([
       {
         id: 'hover-1',
@@ -208,12 +208,36 @@ describe('panel media URL allowlist (UI-08)', () => {
 
     const reaction = container.querySelector('button[title="Reagir com emoji"]') as HTMLElement | null
     expect(reaction).not.toBeNull()
-    expect(reaction!.className).toContain('group-hover/row:opacity-100')
+    expect(reaction!.className).toContain('wa-hover-action')
+    expect(reaction!.className).not.toContain('group-hover/')
     expect(reaction!.style.opacity).toBe('')
+    expect(reaction!.closest('.wa-hover-group')).not.toBeNull()
 
     const options = container.querySelector('button[title="Opções da mensagem"]') as HTMLElement | null
     expect(options).not.toBeNull()
-    expect(options!.className).toContain('group-hover/row:opacity-100')
+    expect(options!.className).toContain('wa-hover-action')
+    expect(options!.className).not.toContain('group-hover/')
     expect(options!.style.opacity).toBe('')
+  })
+
+  it('keeps the reaction action reachable in notification bubbles', async () => {
+    await renderOverlay(
+      [
+        {
+          id: 'hover-notif-1',
+          timestamp: 1000,
+          direction: 'incoming',
+          from: 'Lucas',
+          text: 'nova mensagem'
+        }
+      ],
+      { isHistoryOverlay: false }
+    )
+
+    const reaction = container.querySelector('button[title="Reagir com emoji"]') as HTMLElement | null
+    expect(reaction).not.toBeNull()
+    expect(reaction!.className).toContain('wa-hover-action')
+    expect(reaction!.className).not.toContain('group-hover/notifrow')
+    expect(reaction!.closest('.wa-hover-group')).not.toBeNull()
   })
 })

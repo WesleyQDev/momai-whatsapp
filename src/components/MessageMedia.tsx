@@ -26,7 +26,7 @@ export function MediaThumbnail({
       onClick={onOpen}
       title={t('panel.photo_click')}
       aria-label={alt}
-      className="relative shrink-0 group/thumb block p-0 text-left cursor-pointer rounded-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+      className="wa-hover-thumb-group relative shrink-0 block p-0 text-left cursor-pointer rounded-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
     >
       <img src={src} alt={alt} className={imgClass.replace('cursor-pointer', '')} loading="lazy" />
       {timestampOverlay && (
@@ -62,7 +62,7 @@ export function VideoThumbnail({
       onClick={onOpen}
       title={t('panel.video_click')}
       aria-label={alt}
-      className="relative shrink-0 group/thumb block p-0 text-left cursor-pointer rounded-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+      className="wa-hover-thumb-group relative shrink-0 block p-0 text-left cursor-pointer rounded-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
     >
       <video
         src={src}
@@ -71,7 +71,7 @@ export function VideoThumbnail({
         playsInline
         className={`${containerClass} object-cover rounded-[inherit]`}
       />
-      <div className="absolute inset-0 flex items-center justify-center bg-black/30 rounded-[inherit] opacity-80 group-hover/thumb:opacity-100 transition-opacity pointer-events-none">
+      <div className="wa-hover-fade absolute inset-0 flex items-center justify-center bg-black/30 rounded-[inherit] pointer-events-none">
         <svg className="w-10 h-10 text-white drop-shadow-lg" viewBox="0 0 24 24" fill="currentColor">
           <path d="M8 5v14l11-7z" />
         </svg>

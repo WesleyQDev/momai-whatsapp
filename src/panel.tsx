@@ -45,8 +45,10 @@ import { usePresence, useGroupPresence } from './hooks/usePresence'
 import { writePendingShare } from './services/share-intent'
 import { api, COMMAND_PATH, EXTENSION_ID, fetchCommand } from './services/api'
 import { ensureCustomScrollbarStyles } from './utils/scrollbarStyles'
+import { ensureHoverRevealStyles } from './utils/hoverRevealStyles'
 
 ensureCustomScrollbarStyles()
+ensureHoverRevealStyles()
 import { useWindowDrag } from './utils/windowDrag'
 import ContextMenu from './components/ContextMenu'
 import MediaPicker from './components/MediaPicker'
@@ -3080,7 +3082,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                         key={p.id}
                         type="button"
                         onClick={() => handleSelectParticipant(p)}
-                        className="w-full flex items-center gap-2.5 p-2 rounded-lg hover:bg-input/60 transition-colors text-left group/item cursor-pointer"
+                        className="wa-hover-group w-full flex items-center gap-2.5 p-2 rounded-lg hover:bg-input/60 transition-colors text-left cursor-pointer"
                       >
                         <div className="relative shrink-0">
                           <ContactAvatar
@@ -3101,7 +3103,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                         </div>
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <p className="text-xs font-medium text-text truncate group-hover/item:text-accent transition-colors">
+                            <p className="wa-hover-emphasis text-xs font-medium text-text truncate transition-colors">
                               {p.name}
                             </p>
                             {p.admin && (
@@ -3112,7 +3114,7 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                           </div>
                           <p className="text-[10px] text-text-muted truncate">+{p.phone}</p>
                         </div>
-                        <span className="text-[10px] text-text-muted/60 group-hover/item:text-accent font-medium shrink-0 flex items-center gap-1">
+                        <span className="wa-hover-emphasis text-[10px] text-text-muted/60 font-medium shrink-0 flex items-center gap-1 transition-colors">
                           {t('panel.send_message')}
                           <PaperAirplaneIcon className="w-3 h-3" />
                         </span>
@@ -3162,9 +3164,9 @@ export default function WhatsAppNotificationCard({ data }: { data: any }) {
                                 setPinnedIndex((prev) => (prev + 1) % pinnedMessages.length)
                               }
                             }}
-                            className="flex items-center gap-2 flex-1 min-w-0 text-left cursor-pointer group/pin"
+                            className="wa-hover-group flex items-center gap-2 flex-1 min-w-0 text-left cursor-pointer"
                           >
-                            <div className="w-6 h-6 rounded-full bg-accent/15 flex items-center justify-center text-accent shrink-0 group-hover/pin:bg-accent/25 transition-colors">
+                            <div className="wa-hover-emphasis-bg w-6 h-6 rounded-full bg-accent/15 flex items-center justify-center text-accent shrink-0 transition-colors">
                               <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                 <line x1="12" y1="17" x2="12" y2="22" />
                                 <path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.89A2 2 0 0 1 15 10.77V6h1a1 1 0 0 0 0-2H8a1 1 0 0 0 0 2h1v4.77a2 2 0 0 1-1.11 1.79l-1.78.89A2 2 0 0 0 5 15.24V17z" />
