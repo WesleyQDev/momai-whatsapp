@@ -126,10 +126,39 @@ function main() {
       if (fs.existsSync(src)) copyRecursive(src, path.join(stagingDir, item))
     }
     // ZIP flat sem symlinks: o descompactador do Windows não preserva junctions.
+    // pnpm >= 12 ignora `node-linker` em .npmrc, então gravamos `nodeLinker: hoisted`
+    // no pnpm-workspace.yaml do staging E passamos --config.node-linker=hoisted.
     fs.writeFileSync(path.join(stagingDir, '.npmrc'), 'node-linker=hoisted\n', 'utf8')
+    const stagingWsPath = path.join(stagingDir, 'pnpm-workspace.yaml')
+    if (fs.existsSync(stagingWsPath)) {
+      const wsContent = fs.readFileSync(stagingWsPath, 'utf8')
+      if (!/^\s*nodeLinker\s*:/m.test(wsContent)) {
+        fs.writeFileSync(stagingWsPath, `${wsContent.trimEnd()}\nnodeLinker: hoisted\n`, 'utf8')
+      }
+    } else {
+      fs.writeFileSync(stagingWsPath, 'nodeLinker: hoisted\n', 'utf8')
+    }
 
-    console.log('[package] Instalando dependências de produção no staging (pnpm install --prod --frozen-lockfile)...')
-    execSync('pnpm install --prod --frozen-lockfile', { cwd: stagingDir, stdio: 'inherit' })
+    console.log('[package] Instalando dependências de produção no staging (pnpm install --prod --frozen-lockfile --config.node-linker=hoisted)...')
+    execSync('pnpm install --prod --frozen-lockfile --config.node-linker=hoisted', {
+      cwd: stagingDir,
+      stdio: 'inherit'
+    })
+
+    // Garante layout hoisted real (sem symlinks/junctions perdidos pelo Compress-Archive).
+    const depErrors = []
+    for (const dep of Object.keys(pkg.dependencies || {})) {
+      const depDir = path.join(stagingDir, 'node_modules', ...dep.split('/'))
+      const depPkg = path.join(depDir, 'package.json')
+      if (!fs.existsSync(depPkg)) {
+        depErrors.push(`dependência de produção ausente no staging: ${dep}`)
+        continue
+      }
+      if (fs.lstatSync(depDir).isSymbolicLink()) {
+        depErrors.push(`dependência de produção é symlink/junction (não hoisted): ${dep}`)
+      }
+    }
+    assertValid(depErrors, 'validação de dependências hoisted falhou')
 
     for (const item of INSTALL_ONLY_FILES) {
       fs.rmSync(path.join(stagingDir, item), { recursive: true, force: true })
