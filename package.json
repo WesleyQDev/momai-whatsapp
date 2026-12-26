@@ -1,6 +1,6 @@
 {
   "name": "momai-whatsapp",
-  "version": "0.17.1",
+  "version": "0.17.2",
   "private": true,
   "packageManager": "pnpm@12.29.0",
   "engines": {

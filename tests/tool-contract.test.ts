@@ -177,12 +177,14 @@ describe('tool contract (item 10)', () => {
       'delete_message',
       'set_presence_privacy',
       'open_document',
-      'remove_contact',
       'send_reaction',
       'send_voice_note'
     ]) {
       const tool = toolByName(name)
       expect(tool.permission, name).toBe('ask')
+    }
+    for (const name of ['set_default_contact', 'add_contact', 'remove_contact']) {
+      expect(toolByName(name).permission, name).toBe('allow')
     }
     const policy = toolByName('media_path_policy')
     expect(policy.uiOnly).toBe(true)

@@ -1,7 +1,7 @@
 {
     "id": "momai-whatsapp",
     "name": "MomAI WhatsApp",
-    "version": "0.17.1",
+    "version": "0.17.2",
     "is_official": true,
     "background": true,
     "backgroundScript": "background-worker.ts",
@@ -2413,7 +2413,7 @@
                     }
                 }
             },
-            "permission": "ask"
+            "permission": "allow"
         },
         {
             "name": "get_default_contact",
@@ -2503,12 +2503,12 @@
                     }
                 }
             },
-            "permission": "ask"
+            "permission": "allow"
         },
         {
             "name": "remove_contact",
             "description": "Remove um contato ou grupo do monitoramento",
-            "permission": "ask",
+            "permission": "allow",
             "parameters": {
                 "type": "object",
                 "required": [
