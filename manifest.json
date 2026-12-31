@@ -1,7 +1,7 @@
 {
     "id": "momai-whatsapp",
     "name": "MomAI WhatsApp",
-    "version": "0.17.3",
+    "version": "0.17.4",
     "is_official": true,
     "background": true,
     "backgroundScript": "background-worker.ts",

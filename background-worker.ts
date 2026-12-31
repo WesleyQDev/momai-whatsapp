@@ -3576,8 +3576,25 @@ async function main() {
   // migrate/restore the legacy local auth dir only when needed.
   await _initAuthStorage()
 
-  // Load message caches from storage
-  await loadMessageCaches()
+  // Load message caches only when a saved session exists so a fresh/logged-out
+  // boot does not read and parse up to 2,000 cached messages.
+  const hasSavedSession = (() => {
+    try {
+      if (_hasSavedSession()) return true
+      if (_authMode !== 'sessionFiles') {
+        const fsSync = require('node:fs')
+        const pathSync = require('node:path')
+        const authDir = pathSync.join(momai.storage.storageDir, 'baileys-auth')
+        return fsSync.existsSync(pathSync.join(authDir, 'creds.json.enc'))
+      }
+      return false
+    } catch {
+      return false
+    }
+  })()
+  if (hasSavedSession) {
+    await loadMessageCaches()
+  }
 
   // Load per-phone data from the active auth backend before any fallback:
   // unscoped legacy keys must never be read into a fresh session.
