@@ -64,6 +64,14 @@ describe('runtime messaging hardening (RT-05/06/07/08/09/10/18/19/SEC-19)', () =
     expect(worker).toContain('_readResponseJsonWithLimit(')
     expect(worker).toContain('audioBuffer.length > MAX_AUDIO_BYTES')
     expect(worker).toContain('MAX_GIF_JSON_BYTES')
+    expect(worker).toContain('const TTS_SYNTHESIS_TIMEOUT_MS = 90000')
+    expect(worker).toContain('TTS_SYNTHESIS_TIMEOUT_MS,')
+  })
+
+  it('retries a bad-request direct send through the contact LID', () => {
+    expect(worker).toContain('_resolveLidFallbackJid(jid, waContacts)')
+    expect(worker).toContain('_isBadRequestSendError(err)')
+    expect(worker).toContain('retrying via LID')
   })
 
   it('does not ship a Giphy example key and sends host key via headers only (SEC-19)', () => {

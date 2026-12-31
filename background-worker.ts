@@ -3,6 +3,9 @@
 
 const MAX_HISTORY = 300
 const MAX_PERSISTED_CONVERSATIONS = 10
+// The host synthesizes sentence by sentence (30s ceiling each); 20s was too
+// tight when Phonon is under load and aborted audio that the server completed.
+const TTS_SYNTHESIS_TIMEOUT_MS = 90000
 const CHAT_HISTORY_KEY = 'chat_history'
 const UNREAD_BADGE_KEY = 'whatsapp_unread_badges'
 const unreadBadgeJids = new Set()
@@ -93,6 +96,8 @@ const {
   collectStreamWithLimit: _collectStreamWithLimit,
   resolveJidForSending: _resolveJidForSendingPure,
   resolveRecipientForSending: _resolveRecipientForSendingPure,
+  resolveLidFallbackJid: _resolveLidFallbackJid,
+  isBadRequestSendError: _isBadRequestSendError,
   rewriteSelfSendJid: _rewriteSelfSendJid,
   findExactGroupCandidates: _findExactGroupCandidates,
   normalizeRateLimitKey: _normalizeRateLimitKey,
@@ -6052,12 +6057,14 @@ async function sendMessage(
   const MAX_RETRIES = isGroup ? 4 : 3
   let lastError
   let sentMessage: any = null
+  let wireJid = jid
+  let triedLidFallback = false
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     const attemptStart = Date.now()
     try {
-      _debugLog(`[PERF] sendMessage Baileys START attempt=${attempt} jid=${_redactJidForLog(jid)}`)
+      _debugLog(`[PERF] sendMessage Baileys START attempt=${attempt} jid=${_redactJidForLog(wireJid)}`)
       const sent = await withTimeout(
-        current.sendMessage(jid, content, finalQuoted ? { quoted: finalQuoted } : {}),
+        current.sendMessage(wireJid, content, finalQuoted ? { quoted: finalQuoted } : {}),
         15000,
         'send timeout'
       )
@@ -6071,6 +6078,18 @@ async function sendMessage(
       break
     } catch (err: any) {
       lastError = err
+      if (!triedLidFallback && !isGroup && _isBadRequestSendError(err)) {
+        const lidFallback = _resolveLidFallbackJid(jid, waContacts)
+        if (lidFallback && lidFallback !== wireJid) {
+          momai.log(
+            `sendMessage: bad-request for ${_redactJidForLog(jid)}; retrying via LID ${_redactJidForLog(lidFallback)}`
+          )
+          triedLidFallback = true
+          wireJid = lidFallback
+          attempt--
+          continue
+        }
+      }
       const classification = classifySendError(err)
       stage(
         `send_fail`,
@@ -6544,7 +6563,7 @@ process.on('message', async (msg: any) => {
                   format: ptt ? 'ogg' : 'mp3'
                 })
               },
-              20000,
+              TTS_SYNTHESIS_TIMEOUT_MS,
               async (synthRes: any) => {
                 if (!synthRes.ok) {
                   const errBody = (await _readResponseJsonWithLimit(
@@ -6653,15 +6672,32 @@ process.on('message', async (msg: any) => {
           // 3. Enviar áudio via Baileys
           try {
             const finalMime = mimeType
-            const sent = await withTimeout(
-              sock.sendMessage(jid, {
-                audio: audioBuffer,
-                mimetype: finalMime,
-                ptt: Boolean(ptt)
-              }),
-              30000,
-              'Tempo esgotado ao enviar áudio'
-            )
+            const audioContent = {
+              audio: audioBuffer,
+              mimetype: finalMime,
+              ptt: Boolean(ptt)
+            }
+            let sent
+            try {
+              sent = await withTimeout(
+                sock.sendMessage(jid, audioContent),
+                30000,
+                'Tempo esgotado ao enviar áudio'
+              )
+            } catch (err: any) {
+              const lidFallback = _isBadRequestSendError(err)
+                ? _resolveLidFallbackJid(jid, waContacts)
+                : null
+              if (!lidFallback || lidFallback === jid) throw err
+              momai.log(
+                `send_voice_note: bad-request for ${_redactJidForLog(jid)}; retrying via LID ${_redactJidForLog(lidFallback)}`
+              )
+              sent = await withTimeout(
+                sock.sendMessage(lidFallback, audioContent),
+                30000,
+                'Tempo esgotado ao enviar áudio'
+              )
+            }
 
             // CRÍTICO: Armazena o proto no cache para que o WhatsApp consiga decifrar em retries
             // e evitar travar na tela com "Aguardando mensagem".

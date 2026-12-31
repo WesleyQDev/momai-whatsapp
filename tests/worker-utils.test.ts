@@ -30,6 +30,8 @@ const {
   collectExactContactCandidates,
   findExactGroupCandidates,
   resolveRecipientForSending,
+  resolveLidFallbackJid,
+  isBadRequestSendError,
   shouldCheckWhatsAppExistence,
   forEachYield,
   isBenignBaileysLog,
@@ -137,6 +139,13 @@ describe('friendlySendError', () => {
     expect(out).toContain('Familia')
     expect(out).toContain('not-acceptable')
     expect(out).toContain('grupo')
+  })
+
+  it('translates bad-request into a reconnect hint', () => {
+    const out = friendlySendError('bad-request', 'Paisão')
+    expect(out).toContain('Paisão')
+    expect(out).toContain('bad-request')
+    expect(out).toContain('reconecte')
   })
 
   it('translates Invalid contact', () => {
@@ -422,6 +431,33 @@ describe('resolveJidForSending (mock waContacts)', () => {
 
   it('does partial match via resolveDisplayName', () => {
     expect(resolveJidForSending('mari', ctx)).toBe('5511999990001@s.whatsapp.net')
+  })
+})
+
+describe('bad-request LID fallback', () => {
+  const waContacts = {
+    '554196863850@s.whatsapp.net': {
+      id: '554196863850@s.whatsapp.net',
+      phone: '554196863850',
+      lid: '179423064117270@lid'
+    }
+  }
+
+  it('detects Baileys bad-request errors from message or numeric data', () => {
+    expect(isBadRequestSendError({ message: 'bad-request', data: 400 })).toBe(true)
+    expect(isBadRequestSendError({ message: 'Bad Request', data: { code: 400 } })).toBe(true)
+    expect(isBadRequestSendError({ message: 'timeout' })).toBe(false)
+    expect(isBadRequestSendError({ message: 'erro', data: 400 })).toBe(true)
+    expect(isBadRequestSendError({ message: 'erro', data: 500 })).toBe(false)
+  })
+
+  it('maps a phone JID to the contact LID without touching groups or LIDs', () => {
+    expect(resolveLidFallbackJid('554196863850@s.whatsapp.net', waContacts)).toBe(
+      '179423064117270@lid'
+    )
+    expect(resolveLidFallbackJid('179423064117270@lid', waContacts)).toBeNull()
+    expect(resolveLidFallbackJid('123@g.us', waContacts)).toBeNull()
+    expect(resolveLidFallbackJid('554100000000@s.whatsapp.net', waContacts)).toBeNull()
   })
 })
 

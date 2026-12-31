@@ -17,6 +17,10 @@ const FallbackInput = (props: any) => {
   return <input {...rest} />
 }
 const AutoInput = (sdk as any)?.AutocompleteInput || FallbackInput
+import ConnectionQrCard from './components/ConnectionQrCard'
+import { CONNECTION_QR_CARD_TYPE } from './services/connectionQr'
+
+sdk.registry.registerRenderer(CONNECTION_QR_CARD_TYPE, ConnectionQrCard)
 import ContactAvatar from './components/ContactAvatar'
 import MessageBubble from './components/MessageBubble'
 import { DocumentCard, CustomAudioPlayer } from './components/MessageMedia'

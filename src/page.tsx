@@ -4,13 +4,11 @@ import sdk from 'momai:sdk'
 import ContextMenu from './components/ContextMenu'
 import ContactAvatar from './components/ContactAvatar'
 import ConversationListItem, { RenameInput } from './components/ConversationListItem'
-import ConnectionQrCard from './components/ConnectionQrCard'
 import MonitoringDropdown from './components/MonitoringDropdown'
 import { api, COMMAND_PATH, EXTENSION_ID } from './services/api'
 import { ensureCustomScrollbarStyles } from './utils/scrollbarStyles'
 
 ensureCustomScrollbarStyles()
-import { CONNECTION_QR_CARD_TYPE } from './services/connectionQr'
 import { createSingleFlight, fetchQrOutcome, type QrRequestOutcome } from './services/qrRequest'
 import { resolveSocketTransition, resolveStatsTransition } from './services/disconnectTransition'
 import { useExtensionEvents, type ExtensionEvent } from './hooks/useExtensionEvents'
@@ -3678,7 +3676,3 @@ export default function WhatsAppView() {
   )
 }
 
-sdk.registry.registerRenderer('whatsapp-page', WhatsAppView)
-// Chat card for the `show_connection_qr` tool (see ConnectionQrCard); the
-// type travels with the worker's structured response.
-sdk.registry.registerRenderer(CONNECTION_QR_CARD_TYPE, ConnectionQrCard)

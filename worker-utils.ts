@@ -108,6 +108,12 @@ function friendlySendError(message: any, contact: any) {
       `no grupo de novo, ou reconecte o WhatsApp na extensão.`
     )
   }
+  if (/bad-request|bad request/i.test(m)) {
+    return (
+      `O WhatsApp recusou o envio para "${target}" (bad-request). A sessão pode estar ` +
+      `desatualizada; reconecte o WhatsApp na extensão e tente novamente.`
+    )
+  }
   if (/Invalid contact/i.test(m)) {
     return `Destinatário inválido: "${target}". Confira o nome ou número.`
   }
@@ -1382,6 +1388,45 @@ async function collectStreamWithLimit(stream: any, maxBytes: any, label = 'mídi
       if (stream && !stream.destroyed) stream.destroy?.()
     } catch {}
   }
+}
+
+function isBadRequestSendError(err: any) {
+  const message = String(err?.message || err || '').toLowerCase()
+  const data = err?.data
+  const code = Number(
+    (data && typeof data === 'object' ? data.code ?? data.statusCode : data) ??
+      err?.output?.statusCode ??
+      err?.statusCode ??
+      NaN
+  )
+  return message.includes('bad-request') || message.includes('bad request') || code === 400
+}
+
+/**
+ * Finds the contact's @lid JID to retry a direct send rejected with 400
+ * (bad-request). WhatsApp's LID-addressed endpoints are the authoritative
+ * route for contacts that already have a LID mapping; the PN JID stays the
+ * canonical chat key used by the UI/history.
+ */
+function resolveLidFallbackJid(jid: any, waContacts: any) {
+  if (!jid || typeof jid !== 'string') return null
+  if (jid.endsWith('@lid') || jid.endsWith('@g.us')) return null
+  const digits = jid.split('@')[0].split(':')[0].replace(/\D/g, '')
+  if (!digits) return null
+  let byId: string | null = null
+  let byPhone: string | null = null
+  for (const c of Object.values<any>(waContacts || {})) {
+    if (!c || typeof c !== 'object') continue
+    const lid = typeof c.lid === 'string' && c.lid.endsWith('@lid') ? c.lid : null
+    if (!lid) continue
+    const id = typeof c.id === 'string' ? c.id : ''
+    const phone = String(c.phone || '').replace(/\D/g, '')
+    const idDigits = id.split('@')[0].split(':')[0].replace(/\D/g, '')
+    if (id === jid) return lid
+    if (!byId && idDigits && idDigits === digits) byId = lid
+    if (!byPhone && phone && phone === digits) byPhone = lid
+  }
+  return byId || byPhone
 }
 
 /**
@@ -3601,6 +3646,8 @@ module.exports = {
   collectExactContactCandidates,
   findExactGroupCandidates,
   resolveRecipientForSending,
+  resolveLidFallbackJid,
+  isBadRequestSendError,
   shouldCheckWhatsAppExistence,
   forEachYield,
   isBenignBaileysLog,
